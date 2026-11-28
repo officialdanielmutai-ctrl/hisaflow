@@ -1,13 +1,15 @@
 'use client';
 
-import { useCallback, useEffect, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react';
 import { useAuth } from '@clerk/nextjs';
 import { useMyOrganization } from '@/hooks/useMyOrganization';
 import { useRole } from '@/hooks/useRole';
+import { useInventory } from '@/hooks/useInventory';
 import { type LabelOcrResult } from '@/hooks/useLabelOcrCapture';
-import { Plus, Trash2, ScanLine } from 'lucide-react';
+import { Plus, Trash2, ScanLine, CheckCircle2, Sparkles } from 'lucide-react';
 import LabelCaptureSheet from '@/components/system/LabelCaptureSheet';
 import BarcodeScannerSheet from '@/components/system/BarcodeScannerSheet';
+import { matchInventoryProduct } from '@/lib/inventory-matching';
 
 import {
   createInventoryItem,
@@ -93,6 +95,24 @@ export default function AddItemSheet({
   const { getToken } = useAuth();
   const { membership } = useMyOrganization();
   const { isStaff } = useRole();
+  const { items = [] } = useInventory();
+
+  const matchResult = useMemo(() => {
+    if (!name.trim() || !items || items.length === 0) return null;
+    return matchInventoryProduct(name, items);
+  }, [name, items]);
+
+  const matchedStockSummary = useMemo(() => {
+    if (matchResult?.status !== 'MATCH') return null;
+    const p = matchResult.matchedProduct;
+    const totalQty = p.variants.reduce((sum: number, v: any) => sum + Number(v.quantity || 0), 0);
+    const baseUnit = p.variants[0]?.unit || 'units';
+    return {
+      totalQty,
+      baseUnit,
+      formatCount: p.variants.length,
+    };
+  }, [matchResult]);
 
   const [lookupStatus, setLookupStatus] = useState<'idle' | 'loading' | 'found' | 'not_found'>('idle');
   const [lookupSource, setLookupSource] = useState<'CATALOG' | 'OPEN_FOOD_FACTS' | 'UPC_ITEM_DB' | null>(null);
@@ -429,6 +449,50 @@ export default function AddItemSheet({
                 onChange={(e) => setName(e.target.value)}
                 required
               />
+
+              {/* Reactive match feedback */}
+              {matchResult?.status === 'MATCH' && (
+                <div
+                  data-testid="matched-product-banner"
+                  className="mt-2 rounded-xl border border-emerald-500/30 bg-emerald-500/10 p-3 text-xs text-emerald-900 dark:text-emerald-200 flex items-start gap-2.5 transition-all"
+                >
+                  <CheckCircle2 className="h-4 w-4 text-emerald-600 dark:text-emerald-400 shrink-0 mt-0.5" />
+                  <div className="flex-1">
+                    <span className="font-semibold block">
+                      Existing Inventory Match: &ldquo;{matchResult.matchedProduct.name}&rdquo;
+                    </span>
+                    <p className="mt-0.5 text-[11px] leading-relaxed opacity-90">
+                      {matchResult.isQuantityFormatOnly
+                        ? `Identified new quantity format ("${matchResult.detectedFormat}"). Saving will attach this format under your existing "${matchResult.matchedProduct.name}" inventory item.`
+                        : `Saving will restock and update "${matchResult.matchedProduct.name}" instead of creating a duplicate inventory slot.`}
+                    </p>
+                    {matchedStockSummary && (
+                      <div className="mt-1.5 flex items-center gap-2 text-[10px] font-medium opacity-80">
+                        <span>Current stock: {matchedStockSummary.totalQty} {matchedStockSummary.baseUnit}</span>
+                        <span>·</span>
+                        <span>{matchedStockSummary.formatCount} format(s)</span>
+                      </div>
+                    )}
+                  </div>
+                </div>
+              )}
+
+              {matchResult?.status === 'ADDITIVE_PRODUCT' && (
+                <div
+                  data-testid="additive-product-banner"
+                  className="mt-2 rounded-xl border border-sky-500/30 bg-sky-500/10 p-3 text-xs text-sky-900 dark:text-sky-200 flex items-start gap-2.5 transition-all"
+                >
+                  <Sparkles className="h-4 w-4 text-sky-600 dark:text-sky-400 shrink-0 mt-0.5" />
+                  <div className="flex-1">
+                    <span className="font-semibold block">
+                      New Distinct Product Slot
+                    </span>
+                    <p className="mt-0.5 text-[11px] leading-relaxed opacity-90">
+                      Contains additive modifier &ldquo;{matchResult.additiveTokens.join(' ')}&rdquo; distinguishing it from base &ldquo;{matchResult.matchedBaseProduct.name}&rdquo;. This will be created as a separate inventory product.
+                    </p>
+                  </div>
+                </div>
+              )}
             </div>
             <div>
               <label className="mb-1 block text-sm font-medium">Category</label>
@@ -632,7 +696,15 @@ export default function AddItemSheet({
             disabled={loading}
             className="mt-4 w-full rounded-xl bg-[var(--color-accent)] py-3.5 font-bold text-white transition-opacity hover:opacity-90 disabled:opacity-50"
           >
-            {loading ? 'Creating...' : 'Create Product'}
+            {loading
+              ? matchResult?.status === 'MATCH'
+                ? 'Updating...'
+                : 'Creating...'
+              : matchResult?.status === 'MATCH'
+                ? matchResult.isQuantityFormatOnly
+                  ? `Add Format to "${matchResult.matchedProduct.name}"`
+                  : `Update & Restock "${matchResult.matchedProduct.name}"`
+                : 'Create Product'}
           </button>
         </form>
       </div>

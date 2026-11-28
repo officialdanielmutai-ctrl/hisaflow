@@ -28,32 +28,74 @@ const SYNONYMS: Record<string, string[]> = {
   maziwa: ['milk', 'fresh milk', 'lala', 'mala'],
   lala: ['milk', 'maziwa lala'],
   mala: ['milk', 'maziwa mala'],
-  mkate: ['bread'],
+  mkate: ['bread', 'loaf'],
+  bread: ['mkate'],
   mafuta: ['cooking oil', 'oil', 'salad', 'salit'],
-  salit: ['cooking oil', 'oil'],
+  salit: ['cooking oil', 'oil', 'mafuta'],
   sabuni: ['soap', 'detergent', 'bar soap', 'omo'],
-  omo: ['detergent', 'soap'],
+  omo: ['detergent', 'soap', 'sabuni'],
   chumvi: ['salt'],
+  salt: ['chumvi'],
   mayai: ['eggs', 'egg'],
+  eggs: ['mayai', 'egg'],
+  egg: ['mayai', 'eggs'],
   mchele: ['rice'],
-  mchelewe: ['rice'],
+  rice: ['mchele'],
   sigara: ['cigarette', 'cigarettes', 'smokes'],
   panadol: ['paracetamol', 'painkiller', 'pain relief'],
-  'mara moja': ['paracetamol', 'painkiller'],
+  paracetamol: ['panadol', 'painkiller'],
+  'mara moja': ['paracetamol', 'painkiller', 'panadol'],
   pampers: ['diapers', 'baby diapers'],
+  diapers: ['pampers'],
   dawa: ['medicine', 'drugs'],
   stima: ['electricity', 'tokens', 'kplc'],
   kredo: ['airtime', 'credit', 'scratch card'],
-  airtime: ['kredo', 'scratch card'],
+  airtime: ['kredo', 'credit', 'scratch card'],
   chai: ['tea', 'tea leaves'],
+  tea: ['chai'],
   kahawa: ['coffee'],
+  coffee: ['kahawa'],
   nyama: ['meat', 'beef'],
+  meat: ['nyama', 'beef'],
+  beef: ['nyama'],
   kuku: ['chicken'],
+  chicken: ['kuku'],
   samaki: ['fish'],
+  fish: ['samaki'],
+  sugar: ['sukari', 'shukari', 'shuger'],
+  shuger: ['sugar', 'sukari'],
+  flour: ['unga'],
+  'maize flour': ['unga', 'sembe', 'posho'],
+  milk: ['maziwa'],
 };
 
+/**
+ * Mutually exclusive qualifier attributes within the same product category.
+ * If query contains one qualifier and a candidate contains a different one,
+ * that candidate represents a different product variant and receives a severe penalty.
+ */
+const CONFLICTING_ATTRIBUTES: string[][] = [
+  // Colors / Sugar / Flour types
+  ['white', 'brown', 'red', 'green', 'black', 'yellow', 'blue'],
+  // Formulations & Modifiers
+  ['extra', 'regular', 'plus', 'cold', 'flu', 'junior', 'baby', 'adult', 'forte'],
+  // Dairy & Liquid variants
+  ['fresh', 'lala', 'mala', 'powder', 'powdered', 'skimmed', 'whole', 'condensed'],
+  // Grains / Flours
+  ['maize', 'wheat', 'cassava', 'millet', 'sorghum', 'atta'],
+  // Medicine forms
+  ['syrup', 'tablet', 'tablets', 'capsule', 'capsules', 'injection', 'cream', 'ointment', 'drops', 'lozenge'],
+  // Restaurant proteins/sides
+  ['beef', 'chicken', 'fish', 'sukuma', 'cabbage', 'beans', 'ndengu'],
+  // Primary food staples
+  ['ugali', 'rice', 'chips', 'chapati'],
+];
+
 /** Common package/unit suffixes to strip when normalising product query. */
-const UNIT_REGEX = /\b(\d+(?:\.\d+)?\s*(?:kg|g|l|ml|litre|litres|liter|liters|pkt|pkts|packet|packets|bag|bags|pcs|piece|pieces|sachet|sachets|dozen|box|boxes|tin|tins|bottle|bottles))\b/gi;
+const UNIT_REGEX = /\b(\d+(?:\.\d+)?\s*(?:kg|g|l|ml|litre|litres|liter|liters|pkt|pkts|packet|packets|bag|bags|pcs|piece|pieces|sachet|sachets|dozen|box|boxes|tin|tins|bottle|bottles|roll|rolls|loaf|loaves))\b/gi;
+
+/** Stop words that don't differentiate inventory items when multi-word. */
+const STOP_WORDS = new Set(['of', 'for', 'the', 'a', 'an', 'in', 'to', 'and', 'with', 'wa', 'ya', 'za']);
 
 function cleanString(input: string): string {
   return input
@@ -62,6 +104,28 @@ function cleanString(input: string): string {
     .replace(/[^a-z0-9\s]/g, ' ')
     .replace(/\s+/g, ' ')
     .trim();
+}
+
+/** Extracts meaningful tokens, filtering stop words unless all tokens are stop words. */
+function getMeaningfulTokens(cleaned: string): string[] {
+  const raw = cleaned.split(' ').filter(Boolean);
+  if (raw.length <= 1) return raw;
+  const filtered = raw.filter((w) => !STOP_WORDS.has(w));
+  return filtered.length > 0 ? filtered : raw;
+}
+
+/** Checks whether two token sets have a conflicting qualifier. */
+function hasConflictingAttribute(queryTokens: string[], targetTokens: string[]): boolean {
+  for (const group of CONFLICTING_ATTRIBUTES) {
+    const qMatches = queryTokens.filter((t) => group.includes(t));
+    const tMatches = targetTokens.filter((t) => group.includes(t));
+    if (qMatches.length > 0 && tMatches.length > 0) {
+      // If target has an attribute from this group that is NOT in query's matched attributes
+      const hasConflict = tMatches.some((tm) => !qMatches.includes(tm));
+      if (hasConflict) return true;
+    }
+  }
+  return false;
 }
 
 /** Simple Levenshtein distance for fuzzy typo matching. */
@@ -105,7 +169,7 @@ export class EntityResolutionService {
 
   /**
    * Resolve an inventory item query against the organisation's catalog.
-   * Handles typos, Swahili/Sheng terms, plurals, and partial substrings.
+   * Handles typos, Swahili/Sheng terms, plurals, multi-token queries, and partial substrings.
    */
   async resolveInventoryItem(
     organizationId: string,
@@ -118,15 +182,32 @@ export class EntityResolutionService {
     }
 
     const cleanedQuery = cleanString(query);
-    const queryTokens = cleanedQuery.split(' ').filter(Boolean);
+    const queryTokens = getMeaningfulTokens(cleanedQuery);
 
-    // Expand query with known synonyms (e.g. unga -> maize flour)
-    const expandedTerms = new Set<string>([cleanedQuery, ...queryTokens]);
-    for (const [key, syns] of Object.entries(SYNONYMS)) {
-      if (cleanedQuery.includes(key) || queryTokens.includes(key)) {
-        for (const syn of syns) {
-          expandedTerms.add(syn);
-          cleanString(syn).split(' ').forEach((t) => expandedTerms.add(t));
+    if (queryTokens.length === 0) {
+      return { bestMatch: null, candidates: [], confidence: 'low' };
+    }
+
+    // Build candidate synonym phrases for the whole query
+    const synonymPhrases = new Set<string>();
+
+    // 1. Direct whole-query synonyms
+    if (SYNONYMS[cleanedQuery]) {
+      for (const syn of SYNONYMS[cleanedQuery]) {
+        synonymPhrases.add(cleanString(syn));
+      }
+    }
+
+    // 2. In-place token replacement for multi-word queries (e.g. "brown sukari" -> "brown sugar")
+    if (queryTokens.length > 1) {
+      for (let i = 0; i < queryTokens.length; i++) {
+        const token = queryTokens[i];
+        if (SYNONYMS[token]) {
+          for (const syn of SYNONYMS[token]) {
+            const replaced = [...queryTokens];
+            replaced[i] = cleanString(syn);
+            synonymPhrases.add(replaced.join(' '));
+          }
         }
       }
     }
@@ -159,7 +240,7 @@ export class EntityResolutionService {
     for (const item of items) {
       const displayName = inventoryDisplayName(item);
       const cleanedTarget = cleanString(displayName);
-      const targetTokens = cleanedTarget.split(' ').filter(Boolean);
+      const targetTokens = getMeaningfulTokens(cleanedTarget);
 
       let score = 0;
 
@@ -167,45 +248,63 @@ export class EntityResolutionService {
       if (displayName.toLowerCase() === query.toLowerCase() || cleanedTarget === cleanedQuery) {
         score = 1.0;
       }
-      // 2. Full word or contains match
-      else if (cleanedTarget.includes(cleanedQuery) && cleanedQuery.length >= 3) {
-        // Higher score if whole phrase is found
-        score = 0.90 + (cleanedQuery.length / cleanedTarget.length) * 0.08;
-      } else if (cleanedQuery.includes(cleanedTarget) && cleanedTarget.length >= 3) {
-        score = 0.88;
+      // 1b. Exact match with any synonym phrase (e.g. "unga" <-> "maize flour", "sukari" <-> "sugar")
+      else if (synonymPhrases.has(cleanedTarget)) {
+        score = 0.98;
       }
-      // 3. Synonym matching
+      // 2. Contiguous phrase containment
+      else if (cleanedTarget.includes(cleanedQuery) && cleanedQuery.length >= 3) {
+        // Query is a full contiguous substring of target (e.g. "brown sugar" in "mumias brown sugar")
+        score = 0.92 + (cleanedQuery.length / cleanedTarget.length) * 0.06;
+      } else if (cleanedQuery.includes(cleanedTarget) && cleanedTarget.length >= 3) {
+        // Target is a full contiguous substring of query
+        score = 0.90 + (cleanedTarget.length / cleanedQuery.length) * 0.07;
+      }
+      // 2b. Synonym phrase containment
       else {
-        let maxSynScore = 0;
-        for (const term of expandedTerms) {
-          if (term.length < 3) continue;
-          if (cleanedTarget.includes(term)) {
-            maxSynScore = Math.max(maxSynScore, 0.85);
-          } else {
-            // Check token match
-            for (const tToken of targetTokens) {
-              if (tToken === term) {
-                maxSynScore = Math.max(maxSynScore, 0.82);
-              } else if (tToken.includes(term) || term.includes(tToken)) {
-                maxSynScore = Math.max(maxSynScore, 0.75);
-              }
-            }
+        let maxSynContainScore = 0;
+        for (const synPhrase of synonymPhrases) {
+          if (synPhrase.length < 3) continue;
+          if (cleanedTarget.includes(synPhrase)) {
+            maxSynContainScore = Math.max(
+              maxSynContainScore,
+              0.90 + (synPhrase.length / cleanedTarget.length) * 0.06,
+            );
+          } else if (synPhrase.includes(cleanedTarget)) {
+            maxSynContainScore = Math.max(
+              maxSynContainScore,
+              0.88 + (cleanedTarget.length / synPhrase.length) * 0.06,
+            );
           }
         }
 
-        if (maxSynScore > 0) {
-          score = maxSynScore;
+        if (maxSynContainScore > 0) {
+          score = maxSynContainScore;
         } else {
-          // 4. Token overlap scoring
-          const matchedTokens = queryTokens.filter(
-            (q) => q.length >= 2 && targetTokens.some((t) => t.includes(q) || q.includes(t)),
+          // 3. Token-by-token overlap
+          const matchedQueryTokens = queryTokens.filter((q) =>
+            targetTokens.some(
+              (t) =>
+                t === q ||
+                (q.length >= 4 && t.length >= 4 && levenshtein(q, t) <= 1) ||
+                (q.length >= 5 && t.length >= 5 && fuzzySimilarity(q, t) >= 0.65),
+            ),
           );
-          if (queryTokens.length > 0 && matchedTokens.length > 0) {
-            score = 0.65 * (matchedTokens.length / queryTokens.length);
+
+          if (queryTokens.length > 0 && matchedQueryTokens.length > 0) {
+            const overlapRatio = matchedQueryTokens.length / queryTokens.length;
+            if (overlapRatio === 1.0) {
+              // All query words are in the target, just non-contiguous (e.g. "milk brookside" in "Brookside Fresh Milk")
+              score = 0.85 + (queryTokens.length / targetTokens.length) * 0.05;
+            } else {
+              // Partial overlap only (e.g. 1 out of 2 words)
+              // This strictly scores low (at most 0.35) so it doesn't trigger false positives
+              score = 0.40 * overlapRatio;
+            }
           }
 
-          // 5. Fuzzy typo match
-          if (score < 0.60 && cleanedQuery.length >= 4) {
+          // 4. Fuzzy typo match (only for single-word queries to avoid false multi-word prefix matches)
+          if (queryTokens.length === 1 && score < 0.60 && cleanedQuery.length >= 4) {
             const fuzzy = Math.max(
               fuzzySimilarity(cleanedQuery, cleanedTarget),
               ...targetTokens.map((t) => fuzzySimilarity(cleanedQuery, t)),
@@ -215,6 +314,12 @@ export class EntityResolutionService {
             }
           }
         }
+      }
+
+      // 5. Apply contradiction penalty if query and candidate have conflicting attributes
+      // (e.g. query has "brown" and candidate has "white", or query has "syrup" and candidate has "tablet")
+      if (score > 0 && hasConflictingAttribute(queryTokens, targetTokens)) {
+        score = score * 0.20;
       }
 
       if (score >= 0.50) {
@@ -231,24 +336,43 @@ export class EntityResolutionService {
     }
 
     scored.sort((a, b) => b.score - a.score);
-    const candidates = scored.slice(0, limit);
 
-    if (candidates.length === 0) {
+    if (scored.length === 0) {
       return { bestMatch: null, candidates: [], confidence: 'low' };
     }
 
-    const top = candidates[0];
-    const runnerUp = candidates[1];
+    const top = scored[0];
+    const runnerUp = scored[1];
 
-    // If there is a tie or close runner-up, it is ambiguous -> bestMatch is null
-    if (runnerUp && (top.score - runnerUp.score < 0.10 || runnerUp.score >= 0.85)) {
-      return { bestMatch: null, candidates, confidence: 'medium' };
+    // Ambiguity check:
+    // If top match is an exact/near-exact match (>= 0.95), only another near-exact match (>= 0.95)
+    // creates ambiguity (e.g. multiple package sizes of the same product like 1kg vs 2kg).
+    // If top match is not near-exact (< 0.95), any runner-up within 0.08 creates ambiguity.
+    const isAmbiguous =
+      runnerUp &&
+      ((top.score >= 0.95 && runnerUp.score >= 0.95) ||
+        (top.score < 0.95 && top.score - runnerUp.score < 0.08));
+
+    if (isAmbiguous) {
+      // Filter candidates to those genuinely close to top (within 0.15) to avoid surfacing noise
+      const viableCandidates = scored
+        .filter((c) => top.score - c.score <= 0.15)
+        .slice(0, limit);
+      return { bestMatch: null, candidates: viableCandidates, confidence: 'medium' };
     }
 
     if (top.score >= 0.75) {
-      return { bestMatch: top, candidates, confidence: top.score >= 0.85 ? 'high' : 'medium' };
+      // Filter candidates to those within 0.20 of top
+      const viableCandidates = scored
+        .filter((c) => top.score - c.score <= 0.20)
+        .slice(0, limit);
+      return {
+        bestMatch: top,
+        candidates: viableCandidates,
+        confidence: top.score >= 0.85 ? 'high' : 'medium',
+      };
     }
 
-    return { bestMatch: null, candidates, confidence: 'low' };
+    return { bestMatch: null, candidates: [], confidence: 'low' };
   }
 }

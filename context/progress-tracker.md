@@ -418,6 +418,18 @@ Update this file after every meaningful implementation change.
   `isIsp`, so MikroTik setup only appears for ISP organisations; all other
   verticals keep Team management without any router controls. Added Settings
   page tests for the ISP/non-ISP and owner/manager cases.
+- **2026-11-28 — Inventory Intelligent Deduplication & Additive Product Engine.** Added
+  automatic duplicate reconciliation and format attachment for inventory items across backend
+  and frontend. When a user records an item with a matching or similar name (e.g. 'panadol'
+  matching 'Panadol', or typo 'panadoll'), the backend reconciles and updates the existing
+  product slot (restocking stock quantity, updating prices, and recording an adjustment ledger
+  transaction) rather than generating duplicate product slots. If the entry specifies a new
+  quantity format (e.g. '100s', 'Box of 100', or new packaging unit), it updates/attaches the
+  new variant/packaging directly under the same inventory item. When an additive modifier is
+  present (e.g. 'Panadol Extra', 'Coca Cola Zero'), the system explicitly identifies it as a
+  distinct product slot. Added real-time reactive match indicators and dynamic submit actions
+  to AddItemSheet. Covered by comprehensive backend Jest specs (inventory-matching and service
+  tests) and frontend Vitest specs.
 - **2026-11-26 — Chart Animation & Visual Data Integrity Overhaul.** Scaled all
   dashboard animations and visualizations strictly to faithful backend data.
   Liquid progress (`LiquidProgress.tsx`) now stays completely stationary and empty
@@ -438,6 +450,24 @@ Update this file after every meaningful implementation change.
   comparisons (`deltaPct: null` on zero prior activity), Wholesale credit non-truncation,
   composite recipe ingredient exclusion, and verified with 9 backend Jest tests and
   the initial frontend guard suite.
+- **2026-11-28 — Cross-vertical entity resolution and inventory matching overhaul.**
+  1. **Assistant Entity Resolution & Multi-turn Clarity:**
+     - Fixed `EntityResolutionService.resolveInventoryItem` in `apps/backend/src/modules/assistant/resolution/entity-resolution.service.ts`:
+       - Eliminated false-positive multi-token synonym matching where individual query tokens (e.g. "brown", "sugar") caused unrelated items (e.g. "Bread brown loaf" or "White sugar") to receive a 0.85 synonym score.
+       - Replaced with phrase-level synonym substitutions (e.g. "brown sukari" -> "brown sugar") and strict token-overlap scoring for multi-word queries (`matchedCount / totalTokens` yielding <= 0.40 for partial matches, dropping below candidate thresholds).
+       - Added `CONFLICTING_ATTRIBUTES` penalty (0.20 multiplier) to reject opposing modifiers across product verticals (e.g., white vs brown, extra vs regular, syrup vs tablet, beef vs fish vs chicken).
+       - Scoped fuzzy Levenshtein typo scoring to single-token queries and individual token comparisons to prevent multi-word phrases that share a common prefix from being falsely classified as typos.
+       - Fixed ambiguity gate: eliminated `|| runnerUp.score >= 0.85` check that broke unambiguous high-confidence matches; only declare ambiguity when top and runner-up are near-identical (< 0.08 difference or both exact matches).
+       - Pruned distant candidates (beyond 0.15 of top) to prevent noisy items like bread appearing when asking about sugar.
+  2. **Inventory Intelligent Deduplication & Additive Modifiers:**
+     - Built `inventory-matching.ts` (backend & frontend) implementing normalized base-name matching, format variation updates (e.g. unit/packaging formats update existing product), and additive modifier preservation (e.g., "Panadol Extra" remains a separate product slot from "Panadol").
+     - Updated `InventoryService.create` to atomically reconcile stock into matching existing products, ledger adjustments, and support real-time reactive feedback in `AddItemSheet.tsx`.
+  3. **Verification & Quality Gates:**
+     - All 23 assistant test suites passed (290 tests).
+     - All 3 inventory test suites passed (42 tests).
+     - All analytics data-integrity tests passed.
+     - Frontend Vitest suite passed (540 tests across 59 files).
+     - Full TypeScript typecheck (`tsc --noEmit`) and ESLint passed with 0 errors across backend and frontend.
 - **2026-10-24 — KPI terminal glow and Lagoon contrast.** Moved the finance
   sparkline's breathing light onto the terminal dot itself (the stretched
   under-chart ellipse is gone), and made the AI recommendation panel fully

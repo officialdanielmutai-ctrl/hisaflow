@@ -3,6 +3,7 @@ import { PrismaService } from '../../infrastructure/prisma.service';
 import { CreateProductDto } from './dto/create-product.dto';
 import { UpdateProductDto, UpdateVariantDto } from './dto/update-product.dto';
 import { StockStatus, CatalogSource, TransactionType } from '@prisma/client';
+import { matchInventoryProduct } from './inventory-matching';
 
 /**
  * How long a barcode that both external providers missed is remembered before
@@ -301,6 +302,211 @@ export class InventoryService {
           sellingPrice: dto.sellingPrice,
         },
       ];
+    }
+
+    // Check if an existing product with a matching base name exists in this organization
+    const existingProducts = await this.prisma.db.product.findMany({
+      where: { organizationId },
+      include: {
+        variants: {
+          where: { isActive: true },
+          include: { packaging: true },
+        },
+      },
+    });
+
+    const match = matchInventoryProduct(dto.name, existingProducts);
+
+    if (match.status === 'MATCH') {
+      const targetProduct = match.matchedProduct;
+
+      // Update product metadata if new details are provided
+      if (dto.category && !targetProduct.category) {
+        await this.prisma.db.product.update({
+          where: { id: targetProduct.id },
+          data: { category: dto.category },
+        });
+      }
+
+      // Reconcile each variant into the existing product
+      for (const v of variantsData) {
+        const existingVariant = targetProduct.variants.find((ev: any) => {
+          if (v.barcode && ev.barcode && v.barcode === ev.barcode) return true;
+          if (v.unit && ev.unit && v.unit.toLowerCase() === ev.unit.toLowerCase()) {
+            const vNameNorm = (v.name || '').toLowerCase();
+            const evNameNorm = (ev.name || '').toLowerCase();
+            return (
+              vNameNorm === evNameNorm ||
+              vNameNorm === 'default' ||
+              evNameNorm === 'default' ||
+              vNameNorm === dto.name.toLowerCase() ||
+              evNameNorm === targetProduct.name.toLowerCase()
+            );
+          }
+          return false;
+        });
+
+        if (existingVariant) {
+          // Existing variant found: restock quantity and update prices/metadata
+          const beforeQty = Number(existingVariant.quantity);
+          const addedQty = Number(v.quantity || 0);
+          const newQty = beforeQty + addedQty;
+          const reorderThreshold =
+            v.reorderThreshold !== undefined
+              ? Number(v.reorderThreshold)
+              : Number(existingVariant.reorderThreshold || 0);
+          const status =
+            newQty > reorderThreshold
+              ? StockStatus.HEALTHY
+              : newQty > 0
+                ? StockStatus.LOW
+                : StockStatus.OUT_OF_STOCK;
+
+          await this.prisma.db.inventoryItem.update({
+            where: { id: existingVariant.id },
+            data: {
+              quantity: newQty,
+              reorderThreshold,
+              status,
+              ...(v.costPrice !== undefined && { costPrice: v.costPrice }),
+              ...(v.sellingPrice !== undefined && { sellingPrice: v.sellingPrice }),
+              ...(v.barcode && !existingVariant.barcode && { barcode: v.barcode }),
+              ...(v.expiryDate && { expiryDate: this.parseExpiryDate(v.expiryDate) }),
+              ...(v.batchNumber && { batchNumber: v.batchNumber }),
+            },
+          });
+
+          // If stock was added, log an inventory transaction so ledger matches
+          if (addedQty > 0) {
+            await this.prisma.db.inventoryTransaction.create({
+              data: {
+                organizationId,
+                itemId: existingVariant.id,
+                type: TransactionType.ADJUSTMENT,
+                quantityBefore: beforeQty,
+                quantityChange: addedQty,
+                quantityAfter: newQty,
+                reason: 'Stock restock via inventory entry',
+                source: 'manual',
+              },
+            });
+          }
+
+          // Merge any packaging units (new packaging formats under this variant)
+          if (v.packaging && v.packaging.length > 0) {
+            for (const p of v.packaging) {
+              const existingPack = existingVariant.packaging?.find(
+                (ep: any) => ep.name.toLowerCase() === p.name.toLowerCase(),
+              );
+              if (existingPack) {
+                await this.prisma.db.packagingUnit.update({
+                  where: { id: existingPack.id },
+                  data: {
+                    quantityPerUnit: p.quantityPerUnit,
+                    ...(p.barcode && { barcode: p.barcode }),
+                    ...(p.costPrice !== undefined && { costPrice: p.costPrice }),
+                    ...(p.sellingPrice !== undefined && { sellingPrice: p.sellingPrice }),
+                  },
+                });
+              } else {
+                await this.prisma.db.packagingUnit.create({
+                  data: {
+                    variantId: existingVariant.id,
+                    name: p.name,
+                    quantityPerUnit: p.quantityPerUnit,
+                    barcode: p.barcode,
+                    costPrice: p.costPrice,
+                    sellingPrice: p.sellingPrice,
+                  },
+                });
+              }
+            }
+          }
+        } else {
+          // Variant is a new quantity format or new unit under the existing product
+          const newQty = Number(v.quantity || 0);
+          const reorderThreshold = Number(v.reorderThreshold || 0);
+          const status =
+            newQty > reorderThreshold
+              ? StockStatus.HEALTHY
+              : newQty > 0
+                ? StockStatus.LOW
+                : StockStatus.OUT_OF_STOCK;
+
+          await this.prisma.db.inventoryItem.create({
+            data: {
+              organization: { connect: { id: organizationId } },
+              product: { connect: { id: targetProduct.id } },
+              name: v.name || `${targetProduct.name} (${v.unit})`,
+              unit: v.unit,
+              measureValue: v.measureValue,
+              measureUnit: v.measureUnit,
+              quantity: newQty,
+              reorderThreshold,
+              costPrice: v.costPrice,
+              sellingPrice: v.sellingPrice,
+              barcode: v.barcode,
+              expiryDate: this.parseExpiryDate(v.expiryDate),
+              batchNumber: v.batchNumber,
+              status,
+              isComposite: v.isComposite || false,
+              recipeLines: {
+                create:
+                  v.recipeLines?.map((rl: any) => ({
+                    ingredientId: rl.ingredientId,
+                    quantityUsed: rl.quantityUsed,
+                  })) || [],
+              },
+              packaging: {
+                create:
+                  v.packaging?.map((p: any) => ({
+                    name: p.name,
+                    quantityPerUnit: p.quantityPerUnit,
+                    barcode: p.barcode,
+                    costPrice: p.costPrice,
+                    sellingPrice: p.sellingPrice,
+                  })) || [],
+              },
+              ...(newQty > 0 && {
+                transactions: {
+                  create: {
+                    organization: { connect: { id: organizationId } },
+                    type: TransactionType.ADJUSTMENT,
+                    quantityBefore: 0,
+                    quantityChange: newQty,
+                    quantityAfter: newQty,
+                    reason: 'Opening stock for new inventory format',
+                    source: 'manual',
+                  },
+                },
+              }),
+            },
+            include: { packaging: true },
+          });
+        }
+      }
+
+      // Upsert catalog entries for barcodes
+      for (const v of variantsData) {
+        if (!v.barcode || !v.name) continue;
+        this.upsertCatalogEntry(v.barcode, {
+          name: targetProduct.name,
+          category: dto.category ?? targetProduct.category ?? null,
+          unit: v.unit ?? null,
+          source: v.catalogSource === 'OCR' ? CatalogSource.OCR : CatalogSource.MANUAL,
+        }).catch((error) => console.error('Catalog contribution failed:', error));
+      }
+
+      // Return the updated product with all active variants and packaging
+      return this.prisma.db.product.findUniqueOrThrow({
+        where: { id: targetProduct.id },
+        include: {
+          variants: {
+            where: { isActive: true },
+            include: { packaging: true },
+          },
+        },
+      });
     }
 
     const product = await this.prisma.db.product.create({

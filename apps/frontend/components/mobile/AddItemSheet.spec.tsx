@@ -1,4 +1,4 @@
-import { render, screen } from '@testing-library/react';
+import { render, screen, fireEvent } from '@testing-library/react';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 
 vi.mock('@clerk/nextjs', () => ({
@@ -18,6 +18,28 @@ vi.mock('@/hooks/useRole', () => ({
 vi.mock('@/services/inventory.service', () => ({
   createInventoryItem: vi.fn(),
   lookupExternalProductByBarcode: vi.fn(),
+}));
+
+vi.mock('@/hooks/useInventory', () => ({
+  useInventory: () => ({
+    items: [
+      {
+        id: 'prod_1',
+        name: 'Panadol',
+        category: 'Pharmaceuticals',
+        variants: [
+          {
+            id: 'var_1',
+            name: 'Default',
+            unit: 'tablets',
+            quantity: 50,
+            reorderThreshold: 10,
+            packaging: [],
+          },
+        ],
+      },
+    ],
+  }),
 }));
 
 // The capture sheets open vaul portals and call camera hooks; they are not
@@ -75,5 +97,38 @@ describe('AddItemSheet (scan output form)', () => {
     expect(screen.getByText('Scan Label')).toBeInTheDocument();
     expect(screen.getByText('Name *')).toBeInTheDocument();
     expect(screen.queryByText(/Margarine/i)).not.toBeInTheDocument();
+  });
+
+  it('reacts live when typing a product name matching existing inventory', () => {
+    render(<AddItemSheet open onOpenChange={vi.fn()} onSuccess={vi.fn()} />);
+
+    const nameInputs = screen.getAllByRole('textbox');
+    const nameInput = nameInputs[0];
+    fireEvent.change(nameInput, { target: { value: 'panadol' } });
+
+    expect(screen.getByTestId('matched-product-banner')).toBeInTheDocument();
+    expect(
+      screen.getByText(/Existing Inventory Match: “Panadol”/i),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole('button', { name: /Update & Restock "Panadol"/i }),
+    ).toBeInTheDocument();
+  });
+
+  it('reacts live when typing an additive product name like "Panadol Extra"', () => {
+    render(<AddItemSheet open onOpenChange={vi.fn()} onSuccess={vi.fn()} />);
+
+    const nameInputs = screen.getAllByRole('textbox');
+    const nameInput = nameInputs[0];
+    fireEvent.change(nameInput, { target: { value: 'Panadol Extra' } });
+
+    expect(screen.getByTestId('additive-product-banner')).toBeInTheDocument();
+    expect(
+      screen.getByText(/New Distinct Product Slot/i),
+    ).toBeInTheDocument();
+    expect(screen.getByText(/extra/i)).toBeInTheDocument();
+    expect(
+      screen.getByRole('button', { name: /Create Product/i }),
+    ).toBeInTheDocument();
   });
 });

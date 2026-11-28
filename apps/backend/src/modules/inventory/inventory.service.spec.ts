@@ -14,13 +14,26 @@ function build(
     upc?: any;
     productExists?: boolean;
     packaging?: Array<{ name: string }>;
+    existingProducts?: any[];
   } = {},
 ) {
+  const existingList = opts.existingProducts ?? [{ id: 'p1', organizationId: ORG, variants: [] }];
   const product = {
-    findMany: jest.fn(async () => [{ id: 'p1', organizationId: ORG, variants: [] }]),
+    findMany: jest.fn(async () => existingList),
     findFirst: jest.fn(async (args: any) =>
       args?.where?.organizationId !== ORG ? null : { id: 'p1', organizationId: ORG },
     ),
+    findUniqueOrThrow: jest.fn(async ({ where }: any) => {
+      const found = existingList.find((p: any) => p.id === where.id);
+      return (
+        found ?? {
+          id: where.id,
+          organizationId: ORG,
+          name: 'Updated Product',
+          variants: [],
+        }
+      );
+    }),
     create: jest.fn(async ({ data }: any) => ({ id: 'p1', ...data })),
     update: jest.fn(async ({ where, data }: any) => ({
       id: where.id,
@@ -45,6 +58,10 @@ function build(
       ...data,
     })),
   };
+  const packagingUnit = {
+    create: jest.fn(async ({ data }: any) => ({ id: 'pack_1', ...data })),
+    update: jest.fn(async ({ where, data }: any) => ({ id: where.id, ...data })),
+  };
   const catalogEntry = {
     findUnique: jest.fn(async () => opts.catalog ?? null),
     update: jest.fn(async ({ where, data }: any) => ({
@@ -60,6 +77,7 @@ function build(
   const db: any = {
     product,
     inventoryItem,
+    packagingUnit,
     productCatalogEntry: catalogEntry,
     inventoryTransaction,
     $transaction,
@@ -69,6 +87,7 @@ function build(
     service,
     product,
     inventoryItem,
+    packagingUnit,
     catalogEntry,
     inventoryTransaction,
     $transaction,
@@ -405,5 +424,134 @@ describe('InventoryService — variants and stock status', () => {
 
     await expect(service.deleteVariant('v1', OTHER_ORG)).rejects.toThrow(NotFoundException);
     expect(inventoryItem.update).not.toHaveBeenCalled();
+  });
+
+  describe('create() duplicate reconciliation & additive modifier handling', () => {
+    const existingPanadol = {
+      id: 'prod_panadol',
+      name: 'Panadol',
+      organizationId: ORG,
+      category: 'Pharmaceuticals',
+      variants: [
+        {
+          id: 'var_panadol_1',
+          name: 'Default',
+          unit: 'tablets',
+          quantity: 50,
+          reorderThreshold: 10,
+          costPrice: 5,
+          sellingPrice: 10,
+          packaging: [],
+        },
+      ],
+    };
+
+    it('updates existing product and restocks variant when recording matching name "panadol"', async () => {
+      const { service, product, inventoryItem, inventoryTransaction } = build({
+        existingProducts: [existingPanadol],
+      });
+
+      const result = await service.create(
+        {
+          name: 'panadol',
+          unit: 'tablets',
+          quantity: 30,
+          costPrice: 6,
+          sellingPrice: 12,
+        },
+        ORG,
+      );
+
+      // Must NOT create a new product slot
+      expect(product.create).not.toHaveBeenCalled();
+
+      // Must update the existing variant quantity (50 + 30 = 80)
+      expect(inventoryItem.update).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: { id: 'var_panadol_1' },
+          data: expect.objectContaining({
+            quantity: 80,
+            costPrice: 6,
+            sellingPrice: 12,
+            status: StockStatus.HEALTHY,
+          }),
+        }),
+      );
+
+      // Must record an adjustment ledger transaction for restock
+      expect(inventoryTransaction.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({
+            organizationId: ORG,
+            itemId: 'var_panadol_1',
+            quantityBefore: 50,
+            quantityChange: 30,
+            quantityAfter: 80,
+          }),
+        }),
+      );
+    });
+
+    it('creates a new product slot when additive modifier is present ("Panadol Extra")', async () => {
+      const { service, product } = build({
+        existingProducts: [existingPanadol],
+      });
+
+      await service.create(
+        {
+          name: 'Panadol Extra',
+          unit: 'tablets',
+          quantity: 20,
+        },
+        ORG,
+      );
+
+      // Must create a new distinct product slot because of "Extra"
+      expect(product.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({
+            name: 'Panadol Extra',
+          }),
+        }),
+      );
+    });
+
+    it('attaches a new quantity format / variant under the same inventory product', async () => {
+      const { service, product, inventoryItem } = build({
+        existingProducts: [existingPanadol],
+      });
+
+      await service.create(
+        {
+          name: 'Panadol',
+          variants: [
+            {
+              name: 'Box of 100',
+              unit: 'box',
+              quantity: 10,
+              reorderThreshold: 2,
+              costPrice: 500,
+              sellingPrice: 800,
+            },
+          ],
+        },
+        ORG,
+      );
+
+      // Product is NOT duplicated
+      expect(product.create).not.toHaveBeenCalled();
+
+      // New format variant is created attached to the existing product
+      expect(inventoryItem.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({
+            product: { connect: { id: 'prod_panadol' } },
+            name: 'Box of 100',
+            unit: 'box',
+            quantity: 10,
+          }),
+        }),
+      );
+    });
   });
 });
