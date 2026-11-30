@@ -5,14 +5,7 @@ import { useAuth, useUser } from '@clerk/nextjs'
 import { useMyOrganization } from '@/hooks/useMyOrganization'
 import Link from 'next/link'
 import dynamic from 'next/dynamic'
-import {
-  Package,
-  Banknote,
-  Users,
-  Zap,
-  Plus,
-  ShoppingCart,
-} from 'lucide-react'
+import { Package, Banknote, Users, Zap, Plus, ShoppingCart } from 'lucide-react'
 import {
   getWholesaleDashboardData,
   type WholesaleDashboardData,
@@ -29,10 +22,6 @@ const BentoSalesPair = dynamic(
 )
 const BentoGrowthCard = dynamic(
   () => import('@/components/dashboard/bento/BentoGrowthCard'),
-  { ssr: false }
-)
-const BentoGaugeCard = dynamic(
-  () => import('@/components/dashboard/bento/BentoGaugeCard'),
   { ssr: false }
 )
 const BentoStatisticsCard = dynamic(
@@ -103,72 +92,7 @@ export function WholesaleDashboard() {
     }))
   })()
 
-  const healthySkus = Math.max(0, data.totalItems - data.lowStockCount)
-  const totalItems = Math.max(data.totalItems, 1)
-  const wholesaleTab2Bars = [
-    {
-      day: 'Mon',
-      tag: `${healthySkus} ok`,
-      pct: data.totalItems > 0 ? Math.round((healthySkus / totalItems) * 100) : 0,
-      isHighlight: true,
-    },
-    {
-      day: 'Tue',
-      tag: `${data.lowStockCount} low`,
-      pct:
-        data.totalItems > 0
-          ? Math.min(100, Math.round((data.lowStockCount / totalItems) * 100))
-          : 0,
-    },
-    {
-      day: 'Wed',
-      tag: `${data.openCreditCount} credit`,
-      pct:
-        data.openCreditCount > 0
-          ? Math.min(100, data.openCreditCount * 10)
-          : 0,
-    },
-    {
-      day: 'Thu',
-      tag: `${data.totalItems} SKUs`,
-      pct: data.totalItems > 0 ? 100 : 0,
-      isHighlight: data.totalItems > 0,
-    },
-    {
-      day: 'Fri',
-      tag:
-        data.totalOutstanding > 0
-          ? `KES ${Math.round(data.totalOutstanding / 1000)}k`
-          : 'Cleared',
-      pct:
-        data.monthSales > 0
-          ? Math.min(
-              100,
-              Math.round((data.totalOutstanding / data.monthSales) * 100)
-            )
-          : 0,
-    },
-    {
-      day: 'Sat',
-      tag: `${data.topSellers.length} sellers`,
-      pct:
-        data.totalItems > 0
-          ? Math.min(
-              100,
-              Math.round((data.topSellers.length / totalItems) * 100)
-            )
-          : 0,
-    },
-    {
-      day: 'Sun',
-      tag: data.todaySales > 0 ? `KES ${Math.round(data.todaySales / 1000)}k` : '—',
-      pct:
-        data.monthSales > 0
-          ? Math.min(100, Math.round((data.todaySales / data.monthSales) * 100))
-          : 0,
-      isHighlight: data.todaySales > 0,
-    },
-  ]
+  const wholesaleTab2Bars = undefined
 
   const wholesaleActivityOrders = [
     ...data.alerts.slice(0, 2).map((alt) => ({
@@ -285,40 +209,25 @@ export function WholesaleDashboard() {
         </div>
         <div className="lg:col-span-4">
           <BentoGrowthCard
-            title="Warehouse Velocity"
+            title="Warehouse Catalog"
             currentCount={`${data.totalItems} SKUs`}
-            currentDelta={todayDelta}
-            currentProgressPct={
-              data.totalItems > 0
-                ? Math.min(
-                    100,
-                    Math.round((healthySkus / totalItems) * 100)
-                  )
-                : 0
-            }
-            footerLeftLabel="Active catalog distribution"
-            footerRightLabel={
-              data.todaySales > 0
-                ? `KES ${data.todaySales.toLocaleString()} today`
-                : 'No sales today'
-            }
+            footerLeftLabel="Catalog items"
+            footerRightLabel={`${data.lowStockCount} low-stock items`}
             className="h-full"
           />
         </div>
         <div className="lg:col-span-4">
-          <BentoGaugeCard
-            title="Warehouse Stock Health"
-            value={Math.max(0, data.totalItems - data.lowStockCount)}
-            totalCapacity={data.totalItems || 300}
-            label="Healthy SKUs"
-            increasePct={
-              data.lowStockCount === 0
-                ? '100% Stocked'
-                : `${data.lowStockCount} Low`
-            }
-            footerText="Distribution center stock status is"
-            className="h-full"
-          />
+          <div className="h-full rounded-3xl border border-[var(--color-border)] bg-[var(--color-bg-surface)] p-6 shadow-sm">
+            <h3 className="text-base font-bold text-[var(--color-text-primary)]">
+              Low-stock items
+            </h3>
+            <p className="mt-5 text-4xl font-black tabular-nums text-[var(--color-text-primary)]">
+              {data.lowStockCount}
+            </p>
+            <p className="mt-2 text-sm text-[var(--color-text-secondary)]">
+              Items requiring a stock check
+            </p>
+          </div>
         </div>
 
         {/* Row 2 */}

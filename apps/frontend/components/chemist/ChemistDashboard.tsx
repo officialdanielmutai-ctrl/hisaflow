@@ -40,10 +40,6 @@ const BentoGrowthCard = dynamic(
   () => import('@/components/dashboard/bento/BentoGrowthCard'),
   { ssr: false }
 )
-const BentoGaugeCard = dynamic(
-  () => import('@/components/dashboard/bento/BentoGaugeCard'),
-  { ssr: false }
-)
 const BentoStatisticsCard = dynamic(
   () => import('@/components/dashboard/bento/BentoStatisticsCard'),
   { ssr: false }
@@ -177,75 +173,7 @@ export function ChemistDashboard() {
     }))
   })()
 
-  const chemistTab2Bars = (() => {
-    const total = Math.max(data.totalItems, 1)
-    const healthy = Math.max(0, data.totalItems - data.lowStockCount)
-    return [
-      {
-        day: 'Mon',
-        tag: `${healthy} ok`,
-        pct: data.totalItems > 0 ? Math.round((healthy / total) * 100) : 0,
-        isHighlight: true,
-      },
-      {
-        day: 'Tue',
-        tag: `${data.lowStockCount} low`,
-        pct:
-          data.totalItems > 0
-            ? Math.min(100, Math.round((data.lowStockCount / total) * 100))
-            : 0,
-      },
-      {
-        day: 'Wed',
-        tag: `${data.expiringBatches.length} exp`,
-        pct:
-          data.totalItems > 0
-            ? Math.min(
-                100,
-                Math.round((data.expiringBatches.length / total) * 100)
-              )
-            : 0,
-      },
-      {
-        day: 'Thu',
-        tag: `${data.expiredBatches.length} off`,
-        pct:
-          data.totalItems > 0
-            ? Math.min(
-                100,
-                Math.round((data.expiredBatches.length / total) * 100)
-              )
-            : 0,
-      },
-      {
-        day: 'Fri',
-        tag: `${data.totalItems} lines`,
-        pct: data.totalItems > 0 ? 100 : 0,
-        isHighlight: data.totalItems > 0,
-      },
-      {
-        day: 'Sat',
-        tag: `${data.topSellers.length} top`,
-        pct:
-          data.totalItems > 0
-            ? Math.min(100, Math.round((data.topSellers.length / total) * 100))
-            : 0,
-      },
-      {
-        day: 'Sun',
-        tag: data.lowStockCount === 0 ? 'Optimal' : `${data.lowStockCount} alert`,
-        pct:
-          data.totalItems > 0
-            ? data.lowStockCount === 0
-              ? 100
-              : Math.max(
-                  0,
-                  100 - Math.round((data.lowStockCount / total) * 100)
-                )
-            : 0,
-      },
-    ]
-  })()
+  const chemistTab2Bars = undefined
 
   return (
     <div className="flex flex-col gap-6 pb-24">
@@ -309,42 +237,25 @@ export function ChemistDashboard() {
         </div>
         <div className="lg:col-span-4">
           <BentoGrowthCard
-            title="Dispensing Velocity"
+            title="Pharmacy Catalog"
             currentCount={`${data.totalItems} SKUs`}
-            currentDelta={todayDelta}
-            currentProgressPct={
-              data.totalItems > 0
-                ? Math.min(
-                    100,
-                    Math.round(
-                      (Math.max(0, data.totalItems - data.lowStockCount) /
-                        data.totalItems) *
-                        100
-                    )
-                  )
-                : 0
-            }
-            footerLeftLabel="Active medications in stock"
-            footerRightLabel={
-              data.todaySales > 0
-                ? `KES ${data.todaySales.toLocaleString()} dispensed today`
-                : 'No sales today'
-            }
+            footerLeftLabel="Catalog items"
+            footerRightLabel={`${data.lowStockCount} low-stock items`}
             className="h-full"
           />
         </div>
         <div className="lg:col-span-4">
-          <BentoGaugeCard
-            title="Stock Availability"
-            value={Math.max(0, data.totalItems - data.lowStockCount)}
-            totalCapacity={data.totalItems || 60}
-            label="In-Stock Medications"
-            increasePct={
-              data.lowStockCount === 0 ? 'Optimal' : `${data.lowStockCount} Low`
-            }
-            footerText="Pharmacy catalog availability is"
-            className="h-full"
-          />
+          <div className="h-full rounded-3xl border border-[var(--color-border)] bg-[var(--color-bg-surface)] p-6 shadow-sm">
+            <h3 className="text-base font-bold text-[var(--color-text-primary)]">
+              Low-stock items
+            </h3>
+            <p className="mt-5 text-4xl font-black tabular-nums text-[var(--color-text-primary)]">
+              {data.lowStockCount}
+            </p>
+            <p className="mt-2 text-sm text-[var(--color-text-secondary)]">
+              Items requiring a stock check
+            </p>
+          </div>
         </div>
 
         {/* Row 2 */}

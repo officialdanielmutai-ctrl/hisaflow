@@ -4,16 +4,16 @@ import {
   Package,
   ShoppingCart,
   TrendingUp,
-} from 'lucide-react';
-import type { DashboardData } from '@/services/analytics.service';
-import type { StatCardConfig } from '@/components/system/StatCard';
-import { formatKpiNumber } from '@/lib/kpi-format';
+} from 'lucide-react'
+import type { DashboardData } from '@/services/analytics.service'
+import type { StatCardConfig } from '@/components/system/StatCard'
+import { formatKpiNumber } from '@/lib/kpi-format'
 
 /** Format a PeriodComparison delta for display, returning undefined when there
  *  is no prior data so the StatCard simply omits the badge. */
 function fmtDelta(deltaPct: number | null | undefined): string | undefined {
-  if (deltaPct == null) return undefined;
-  return `${deltaPct >= 0 ? '+' : ''}${deltaPct}%`;
+  if (deltaPct == null) return undefined
+  return `${deltaPct >= 0 ? '+' : ''}${deltaPct}%`
 }
 
 /**
@@ -32,9 +32,9 @@ export const RETAIL_KPI_ROWS: StatCardConfig<DashboardData>[][] = [
       cardTone: 'hero',
       href: '/transactions?type=SALE',
       build: (data) => {
-        const sales = formatKpiNumber(data.kpis.todaySales);
-        const cmp = data.selectedPeriod?.salesComparison;
-        const deltaValue = fmtDelta(cmp?.deltaPct);
+        const sales = formatKpiNumber(data.kpis.todaySales)
+        const cmp = data.selectedPeriod?.salesComparison
+        const deltaValue = fmtDelta(cmp?.deltaPct)
         return {
           value: `KES ${sales.display}`,
           fullValue: `KES ${sales.full}`,
@@ -48,11 +48,14 @@ export const RETAIL_KPI_ROWS: StatCardConfig<DashboardData>[][] = [
               tone: (cmp!.deltaPct ?? 0) >= 0 ? 'success' : 'critical',
             },
           }),
-          sparklineData:
-            data.selectedPeriod?.sevenDaySales && data.selectedPeriod.sevenDaySales.length > 0
-              ? data.selectedPeriod.sevenDaySales.map((b) => b.value)
-              : [0, 0, 0, 0, 0, 0, data.kpis.todaySales],
-        };
+          ...(data.selectedPeriod?.sevenDaySales?.length
+            ? {
+                sparklineData: data.selectedPeriod.sevenDaySales.map(
+                  (b) => b.value
+                ),
+              }
+            : {}),
+        }
       },
     },
     {
@@ -63,9 +66,9 @@ export const RETAIL_KPI_ROWS: StatCardConfig<DashboardData>[][] = [
       cardTone: 'neutral',
       href: '/transactions?type=PURCHASE',
       build: (data) => {
-        const expenses = formatKpiNumber(data.kpis.todayExpenses);
-        const cmp = data.selectedPeriod?.expensesComparison;
-        const deltaValue = fmtDelta(cmp?.deltaPct);
+        const expenses = formatKpiNumber(data.kpis.todayExpenses)
+        const cmp = data.selectedPeriod?.expensesComparison
+        const deltaValue = fmtDelta(cmp?.deltaPct)
         return {
           value: `KES ${expenses.display}`,
           fullValue: `KES ${expenses.full}`,
@@ -81,11 +84,14 @@ export const RETAIL_KPI_ROWS: StatCardConfig<DashboardData>[][] = [
               tone: data.kpis.expensesTrendIsNegative ? 'success' : 'critical',
             },
           }),
-          sparklineData:
-            data.selectedPeriod?.sevenDayExpenses && data.selectedPeriod.sevenDayExpenses.length > 0
-              ? data.selectedPeriod.sevenDayExpenses.map((b) => b.value)
-              : [0, 0, 0, 0, 0, 0, data.kpis.todayExpenses],
-        };
+          ...(data.selectedPeriod?.sevenDayExpenses?.length
+            ? {
+                sparklineData: data.selectedPeriod.sevenDayExpenses.map(
+                  (b) => b.value
+                ),
+              }
+            : {}),
+        }
       },
     },
   ],
@@ -102,12 +108,6 @@ export const RETAIL_KPI_ROWS: StatCardConfig<DashboardData>[][] = [
         valueSuffix: 'items',
         footnote: data.kpis.lowStockLabel,
         footnoteTone: data.kpis.lowStockCount > 0 ? 'warning' : 'success',
-        progress: {
-          value: Math.max(0, 100 - data.kpis.lowStockCount * 8),
-          max: 100,
-          label: 'Stock Health',
-          targetLabel: `${data.kpis.lowStockCount} items low`,
-        },
       }),
     },
     {
@@ -118,9 +118,9 @@ export const RETAIL_KPI_ROWS: StatCardConfig<DashboardData>[][] = [
       cardTone: 'neutral',
       href: '/finance',
       build: (data) => {
-        const profit = formatKpiNumber(data.kpis.profitEstimate);
-        const cmp = data.selectedPeriod?.profitComparison;
-        const deltaValue = fmtDelta(cmp?.deltaPct);
+        const profit = formatKpiNumber(data.kpis.profitEstimate)
+        const cmp = data.selectedPeriod?.profitComparison
+        const deltaValue = fmtDelta(cmp?.deltaPct)
         return {
           value: `KES ${profit.display}`,
           fullValue: `KES ${profit.full}`,
@@ -137,15 +137,18 @@ export const RETAIL_KPI_ROWS: StatCardConfig<DashboardData>[][] = [
               tone: (cmp!.deltaPct ?? 0) >= 0 ? 'success' : 'critical',
             },
           }),
-          sparklineData:
-            data.selectedPeriod?.sevenDayProfit && data.selectedPeriod.sevenDayProfit.length > 0
-              ? data.selectedPeriod.sevenDayProfit.map((b) => b.value)
-              : [0, 0, 0, 0, 0, 0, Math.abs(data.kpis.profitEstimate)],
-        };
+          ...(data.selectedPeriod?.sevenDayProfit?.length
+            ? {
+                sparklineData: data.selectedPeriod.sevenDayProfit.map(
+                  (b) => b.value
+                ),
+              }
+            : {}),
+        }
       },
     },
   ],
-];
+]
 
 /**
  * Retail inventory snapshot. It is a second arrangement the retail dashboard
@@ -199,8 +202,8 @@ export const RETAIL_INVENTORY_ROWS: StatCardConfig<DashboardData>[][] = [
       cardTone: 'neutral',
       build: (data) => ({
         value: `${data.inventorySnapshot.stockHealthPct}%`,
-        footnote: 'Good',
+        footnote: 'Based on current stock status',
       }),
     },
   ],
-];
+]

@@ -41,6 +41,7 @@ import {
 } from '@/features/dashboard/config/retail'
 import { STAFF_KPI_ROWS } from '@/features/dashboard/config/staff'
 import { formatKpiNumber } from '@/lib/kpi-format'
+import { formatDistanceToNow, isValid } from 'date-fns'
 
 const ModernAnalyticsChart = dynamic(
   () => import('@/components/charts/ModernAnalyticsChart'),
@@ -131,43 +132,55 @@ function StaffDashboard() {
               No active alerts.
             </div>
           ) : (
-            data.attentionFeed.slice(0, 3).map((alert) => (
-              <div
-                key={alert.id}
-                className="flex items-center gap-4 rounded-xl border border-yellow-200 bg-yellow-50/50 p-4 relative overflow-hidden"
-              >
-                <div className="flex h-10 w-10 items-center justify-center rounded-full bg-yellow-500 shrink-0 shadow-sm z-10">
-                  {alert.type === 'STAFF_ACTIVITY' ? (
-                    <StickyNote className="h-5 w-5 text-white" />
-                  ) : (
-                    <TrendingUp className="h-5 w-5 text-white" />
-                  )}
-                </div>
-                <div className="flex-1 min-w-0 z-10">
-                  <p className="text-sm font-bold text-[var(--color-text-primary)] truncate pr-20">
-                    {alert.message}
-                  </p>
-                  <p className="text-xs text-[var(--color-text-secondary)] mt-1 line-clamp-2 pr-4 leading-relaxed">
-                    {alert.type === 'STAFF_ACTIVITY'
-                      ? 'Staff activity logged.'
-                      : 'Noticeable changes detected.'}
-                  </p>
-                </div>
-                <div className="absolute top-4 right-4 flex flex-col items-end gap-1.5 z-10">
-                  <span className="rounded bg-yellow-100 px-2 py-0.5 text-[10px] font-bold text-yellow-800">
-                    {alert.type === 'STAFF_ACTIVITY'
-                      ? 'Sale Logged'
-                      : 'High Activity'}
-                  </span>
-                  <span className="text-[10px] text-[var(--color-text-muted)] font-medium flex items-center gap-0.5">
-                    10m ago{' '}
-                    <span className="text-sm font-bold ml-1 leading-none">
-                      ›
+            data.attentionFeed.slice(0, 3).map((alert) => {
+              const createdAt = alert.createdAt
+                ? new Date(alert.createdAt)
+                : null
+              const alertAge =
+                createdAt && isValid(createdAt)
+                  ? formatDistanceToNow(createdAt, { addSuffix: true })
+                  : null
+
+              return (
+                <div
+                  key={alert.id}
+                  className="flex items-center gap-4 rounded-xl border border-yellow-200 bg-yellow-50/50 p-4 relative overflow-hidden"
+                >
+                  <div className="flex h-10 w-10 items-center justify-center rounded-full bg-yellow-500 shrink-0 shadow-sm z-10">
+                    {alert.type === 'STAFF_ACTIVITY' ? (
+                      <StickyNote className="h-5 w-5 text-white" />
+                    ) : (
+                      <TrendingUp className="h-5 w-5 text-white" />
+                    )}
+                  </div>
+                  <div className="flex-1 min-w-0 z-10">
+                    <p className="text-sm font-bold text-[var(--color-text-primary)] truncate pr-20">
+                      {alert.message}
+                    </p>
+                    <p className="text-xs text-[var(--color-text-secondary)] mt-1 line-clamp-2 pr-4 leading-relaxed">
+                      {alert.type === 'STAFF_ACTIVITY'
+                        ? 'Staff activity logged.'
+                        : 'Noticeable changes detected.'}
+                    </p>
+                  </div>
+                  <div className="absolute top-4 right-4 flex flex-col items-end gap-1.5 z-10">
+                    <span className="rounded bg-yellow-100 px-2 py-0.5 text-[10px] font-bold text-yellow-800">
+                      {alert.type === 'STAFF_ACTIVITY'
+                        ? 'Sale Logged'
+                        : 'High Activity'}
                     </span>
-                  </span>
+                    {alertAge && (
+                      <span className="text-[10px] text-[var(--color-text-muted)] font-medium flex items-center gap-0.5">
+                        {alertAge}
+                        <span className="text-sm font-bold ml-1 leading-none">
+                          ›
+                        </span>
+                      </span>
+                    )}
+                  </div>
                 </div>
-              </div>
-            ))
+              )
+            })
           )}
         </div>
       </section>

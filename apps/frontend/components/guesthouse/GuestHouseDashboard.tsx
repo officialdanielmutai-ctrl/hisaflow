@@ -208,9 +208,6 @@ export function GuestHouseDashboard() {
   const isAll = selectedRoomId === 'all' || !selectedRoom
 
   // Real 7-day capsule bars
-  const daysOfWeek = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun']
-  const now = new Date()
-
   let statisticsBars: DayBarData[]
   let secondaryBars: DayBarData[]
   const activityOrders: ActivityOrder[] = []
@@ -222,38 +219,8 @@ export function GuestHouseDashboard() {
     const isOccupied = selectedRoom.status === 'OCCUPIED' || !!activeBooking
     const roomBookings = bookings.filter((b) => b.roomId === selectedRoom.id)
 
-    statisticsBars = Array.from({ length: 7 }).map((_, i) => {
-      const d = new Date()
-      d.setDate(now.getDate() - (6 - i))
-      const dayName = daysOfWeek[d.getDay() === 0 ? 6 : d.getDay() - 1]
-      const hasBooking = roomBookings.some((b) => {
-        const start = new Date(b.checkInDate)
-        const end = new Date(b.checkOutDate)
-        return d >= start && d <= end && b.status !== 'CANCELLED'
-      })
-      const isToday = i === 6
-      const isBooked = isToday ? isOccupied : hasBooking
-      return {
-        day: dayName,
-        tag: isBooked ? 'Booked' : 'Open',
-        pct: isBooked ? 100 : 20,
-        isHighlight: isBooked && isToday,
-      }
-    })
-
-    secondaryBars = Array.from({ length: 7 }).map((_, i) => {
-      const d = new Date()
-      d.setDate(now.getDate() - (6 - i))
-      const dayName = daysOfWeek[d.getDay() === 0 ? 6 : d.getDay() - 1]
-      const base = Number(selectedRoom.baseRate)
-      const isToday = i === 6
-      return {
-        day: dayName,
-        tag: `KES ${(base / 1000).toFixed(0)}k`,
-        pct: Math.min(Math.round((base / 15000) * 100), 100),
-        isHighlight: isToday,
-      }
-    })
+    statisticsBars = []
+    secondaryBars = []
 
     if (activeBooking) {
       activityOrders.push({
@@ -316,34 +283,11 @@ export function GuestHouseDashboard() {
         isHighlight: s.value === data.occupancyRate && s.value > 0,
       }))
     } else {
-      statisticsBars = Array.from({ length: 7 }).map((_, i) => {
-        const d = new Date()
-        d.setDate(now.getDate() - (6 - i))
-        const dayName = daysOfWeek[d.getDay() === 0 ? 6 : d.getDay() - 1]
-        const bookedOnDay = bookings.filter((b) => {
-          const start = new Date(b.checkInDate)
-          const end = new Date(b.checkOutDate)
-          return d >= start && d <= end && b.status !== 'CANCELLED'
-        }).length
-        const totalR = Math.max(data.totalRooms, rooms.length, 1)
-        const isToday = i === 6
-        const dayPct = isToday
-          ? data.occupancyRate
-          : Math.min(Math.round((bookedOnDay / totalR) * 100), 100)
-        return {
-          day: dayName,
-          tag: `${dayPct}%`,
-          pct: dayPct,
-          isHighlight: isToday && dayPct > 0,
-        }
-      })
+      statisticsBars = []
     }
 
     if (data.dailySeries?.revenue && data.dailySeries.revenue.length > 0) {
-      const max = Math.max(
-        ...data.dailySeries.revenue.map((s) => s.value),
-        0
-      )
+      const max = Math.max(...data.dailySeries.revenue.map((s) => s.value), 0)
       secondaryBars = data.dailySeries.revenue.map((s) => ({
         day: s.label,
         tag: s.value > 0 ? `KES ${Math.round(s.value / 1000)}k` : '—',
@@ -351,17 +295,7 @@ export function GuestHouseDashboard() {
         isHighlight: max > 0 && s.value === max,
       }))
     } else {
-      secondaryBars = Array.from({ length: 7 }).map((_, i) => {
-        const d = new Date()
-        d.setDate(now.getDate() - (6 - i))
-        const dayName = daysOfWeek[d.getDay() === 0 ? 6 : d.getDay() - 1]
-        return {
-          day: dayName,
-          tag: '—',
-          pct: 0,
-          isHighlight: false,
-        }
-      })
+      secondaryBars = []
     }
 
     // Real Departures feed
@@ -502,11 +436,7 @@ export function GuestHouseDashboard() {
                 : undefined
             }
             purchaseTrendPct={
-              isAll
-                ? undefined
-                : isSelectedRoomOccupied
-                  ? 100
-                  : 0
+              isAll ? undefined : isSelectedRoomOccupied ? 100 : 0
             }
             purchaseTrendLabel={
               isAll
@@ -573,12 +503,12 @@ export function GuestHouseDashboard() {
             }
             displayValue={
               isAll
-                ? `${data.occupiedRooms} / ${data.totalRooms || 12}`
+                ? `${data.occupiedRooms} / ${data.totalRooms}`
                 : isSelectedRoomOccupied
                   ? '100%'
                   : '0%'
             }
-            totalCapacity={isAll ? data.totalRooms || 12 : 100}
+            totalCapacity={isAll ? data.totalRooms : 100}
             label={
               isAll
                 ? 'Occupied Rooms'

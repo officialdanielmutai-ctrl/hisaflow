@@ -33,10 +33,6 @@ const BentoGrowthCard = dynamic(
   () => import('@/components/dashboard/bento/BentoGrowthCard'),
   { ssr: false }
 )
-const BentoGaugeCard = dynamic(
-  () => import('@/components/dashboard/bento/BentoGaugeCard'),
-  { ssr: false }
-)
 const BentoStatisticsCard = dynamic(
   () => import('@/components/dashboard/bento/BentoStatisticsCard'),
   { ssr: false }
@@ -109,8 +105,6 @@ export function RestaurantDashboard() {
     }))
   })()
 
-  const totalOrders = data.paidOrdersToday + data.openOrdersCount
-
   return (
     <div className="flex flex-col gap-6 pb-24">
       {/* ── Header & Top Operations Shortcuts (Always on top for PC) ── */}
@@ -150,41 +144,34 @@ export function RestaurantDashboard() {
         <div className="lg:col-span-4">
           <BentoGrowthCard
             title="Dining Velocity"
-            currentCount={`${totalOrders} orders`}
-            currentDelta={revenueDelta}
-            currentProgressPct={
-              totalOrders > 0
-                ? Math.min(
-                    100,
-                    Math.round((data.paidOrdersToday / totalOrders) * 100)
-                  )
-                : 0
-            }
-            footerLeftLabel="Tables occupied and settled"
+            currentCount={`${data.openOrdersCount} open orders`}
+            footerLeftLabel="Open orders"
             footerRightLabel={`${data.paidOrdersToday} orders settled today`}
             className="h-full"
           />
         </div>
         <div className="lg:col-span-4">
-          <BentoGaugeCard
-            title="Table Occupancy"
-            value={data.openOrdersCount}
-            totalCapacity={Math.max(data.openOrdersCount + 10, 16)}
-            label="Active Tables"
-            increasePct={`${data.openOrdersCount} Active`}
-            footerText="Dining room seating load is"
-            className="h-full"
-          />
+          <div className="h-full rounded-3xl border border-[var(--color-border)] bg-[var(--color-bg-surface)] p-6 shadow-sm">
+            <h3 className="text-base font-bold text-[var(--color-text-primary)]">
+              Orders in Progress
+            </h3>
+            <p className="mt-5 text-4xl font-black tabular-nums text-[var(--color-text-primary)]">
+              {data.openOrdersCount}
+            </p>
+            <p className="mt-2 text-sm text-[var(--color-text-secondary)]">
+              Open orders
+            </p>
+          </div>
         </div>
 
         {/* Row 2 */}
         <div className="lg:col-span-7">
           <BentoStatisticsCard
-            title="Dining Revenue & Covers Statistics"
-            tab1Label="Menu Items"
-            tab2Label="Covers Volume"
+            title="Dining Revenue & Orders Statistics"
+            tab1Label="Revenue"
+            tab2Label="Orders"
             headlineValue={`KES ${data.todayRevenue.toLocaleString()}`}
-            headlineSubtitle={`${data.paidOrdersToday} orders settled today · ${data.openOrdersCount} tables currently active (KES ${data.openOrdersValue.toLocaleString()} in progress)`}
+            headlineSubtitle={`${data.paidOrdersToday} orders settled today · ${data.openOrdersCount} open orders (KES ${data.openOrdersValue.toLocaleString()} in progress)`}
             tab1Bars={restaurantTab1Bars}
             tab2Bars={restaurantTab2Bars}
             className="h-full"
@@ -192,7 +179,7 @@ export function RestaurantDashboard() {
         </div>
         <div className="lg:col-span-5">
           <BentoActivityFeed
-            title="Active Table Orders"
+            title="Active Orders"
             orders={
               data.openOrders.length > 0
                 ? data.openOrders.slice(0, 4).map((ord) => ({

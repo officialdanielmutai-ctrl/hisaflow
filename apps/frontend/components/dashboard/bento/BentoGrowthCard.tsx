@@ -35,15 +35,22 @@ export default function BentoGrowthCard({
   customData,
   currentCount = '—',
   currentDelta = '—',
-  currentProgressPct = 0,
+  currentProgressPct,
   footerLeftLabel = 'Operating velocity',
   footerRightLabel = '—',
   onTimeframeChange,
 }: BentoGrowthCardProps) {
   const [selectedTimeframe, setSelectedTimeframe] =
     useState<GrowthTimeframe>('24h')
+  const timeframes = customData
+    ? (['24h', '12h', 'week', 'month'] as const).filter(
+        (timeframe) => customData[timeframe] != null
+      )
+    : onTimeframeChange
+      ? (['24h', '12h', 'week', 'month'] as const)
+      : []
 
-  const activeData: GrowthData = {
+  const activeData = {
     count: customData?.[selectedTimeframe]?.count ?? currentCount,
     delta: customData?.[selectedTimeframe]?.delta ?? currentDelta,
     progressPct:
@@ -87,33 +94,37 @@ export default function BentoGrowthCard({
         </div>
 
         {/* ── Embedded Timeframe Pill Switcher ── */}
-        <div className="inline-flex items-center gap-1.5 p-1 rounded-full bg-[var(--color-bg-elevated)] border border-[var(--color-border)] mb-5">
-          {(
-            [
-              { key: '24h', label: '24h' },
-              { key: '12h', label: '12h' },
-              { key: 'week', label: 'A Week' },
-              { key: 'month', label: 'Month' },
-            ] as const
-          ).map((tab) => {
-            const isActive = selectedTimeframe === tab.key
-            return (
-              <button
-                key={tab.key}
-                type="button"
-                onClick={() => handleTimeframeClick(tab.key)}
-                className={cn(
-                  'rounded-full px-3 py-1 text-xs font-semibold transition-all',
-                  isActive
-                    ? 'bg-[var(--hf-accent-default)] text-[var(--hf-accent-foreground)] shadow-sm'
-                    : 'text-[var(--color-text-secondary)] hover:text-[var(--color-text-primary)]'
-                )}
-              >
-                {tab.label}
-              </button>
-            )
-          })}
-        </div>
+        {timeframes.length > 0 && (
+          <div className="inline-flex items-center gap-1.5 p-1 rounded-full bg-[var(--color-bg-elevated)] border border-[var(--color-border)] mb-5">
+            {timeframes.map((key) => {
+              const tab = {
+                key,
+                label: {
+                  '24h': '24h',
+                  '12h': '12h',
+                  week: 'A Week',
+                  month: 'Month',
+                }[key],
+              }
+              const isActive = selectedTimeframe === tab.key
+              return (
+                <button
+                  key={tab.key}
+                  type="button"
+                  onClick={() => handleTimeframeClick(tab.key)}
+                  className={cn(
+                    'rounded-full px-3 py-1 text-xs font-semibold transition-all',
+                    isActive
+                      ? 'bg-[var(--hf-accent-default)] text-[var(--hf-accent-foreground)] shadow-sm'
+                      : 'text-[var(--color-text-secondary)] hover:text-[var(--color-text-primary)]'
+                  )}
+                >
+                  {tab.label}
+                </button>
+              )
+            })}
+          </div>
+        )}
       </div>
 
       {/* ── Metric & Delta Row ── */}
@@ -131,25 +142,26 @@ export default function BentoGrowthCard({
         </div>
 
         {/* ── Liquid-like Animated Progress Bar ── */}
-        <div className="mt-4 mb-2 group/liquid relative">
-          {/* Floating Hover Indicator Tooltip — only when active progress exists */}
-          {activeData.progressPct > 0 && (
-            <div
-              className="absolute -top-6 transition-all duration-300 opacity-0 group-hover/liquid:opacity-100 pointer-events-none transform -translate-x-1/2"
-              style={{ left: `${activeData.progressPct}%` }}
-            >
-              <span className="rounded-full bg-[var(--hf-accent-default)] text-[var(--hf-accent-foreground)] px-2 py-0.5 text-[10px] font-black shadow-md border border-[var(--hf-accent-hover)]">
-                {activeData.progressPct}%
-              </span>
-            </div>
-          )}
+        {activeData.progressPct != null && (
+          <div className="mt-4 mb-2 group/liquid relative">
+            {activeData.progressPct > 0 && (
+              <div
+                className="absolute -top-6 transition-all duration-300 opacity-0 group-hover/liquid:opacity-100 pointer-events-none transform -translate-x-1/2"
+                style={{ left: `${activeData.progressPct}%` }}
+              >
+                <span className="rounded-full bg-[var(--hf-accent-default)] text-[var(--hf-accent-foreground)] px-2 py-0.5 text-[10px] font-black shadow-md border border-[var(--hf-accent-hover)]">
+                  {activeData.progressPct}%
+                </span>
+              </div>
+            )}
 
-          <LiquidProgress
-            value={activeData.progressPct}
-            ariaLabel={`${title} progress`}
-            className="group-hover/liquid:shadow-md"
-          />
-        </div>
+            <LiquidProgress
+              value={activeData.progressPct}
+              ariaLabel={`${title} progress`}
+              className="group-hover/liquid:shadow-md"
+            />
+          </div>
+        )}
       </div>
 
       {/* ── Split Footer Stats ── */}

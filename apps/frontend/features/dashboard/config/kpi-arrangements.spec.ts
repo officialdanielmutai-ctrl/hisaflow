@@ -1,5 +1,5 @@
-import { describe, it, expect } from 'vitest';
-import type { StatCardConfig } from '@/components/system/StatCard';
+import { describe, it, expect } from 'vitest'
+import type { StatCardConfig } from '@/components/system/StatCard'
 import type {
   ChemistDashboardData,
   DashboardData,
@@ -8,17 +8,17 @@ import type {
   SchoolDashboardData,
   StaffDashboardData,
   WholesaleDashboardData,
-} from '@/services/analytics.service';
-import type { IspDashboardData } from '@/services/isp.service';
+} from '@/services/analytics.service'
+import type { IspDashboardData } from '@/services/isp.service'
 
-import { ISP_KPI_ROWS } from './isp';
-import { CHEMIST_KPI_ROWS } from './chemist';
-import { RESTAURANT_KPI_ROWS } from './restaurant';
-import { SCHOOL_KPI_ROWS } from './school';
-import { WHOLESALE_KPI_ROWS } from './wholesale';
-import { GUEST_HOUSE_KPI_ROWS } from './guest-house';
-import { RETAIL_KPI_ROWS, RETAIL_INVENTORY_ROWS } from './retail';
-import { STAFF_KPI_ROWS } from './staff';
+import { ISP_KPI_ROWS } from './isp'
+import { CHEMIST_KPI_ROWS } from './chemist'
+import { RESTAURANT_KPI_ROWS } from './restaurant'
+import { SCHOOL_KPI_ROWS } from './school'
+import { WHOLESALE_KPI_ROWS } from './wholesale'
+import { GUEST_HOUSE_KPI_ROWS } from './guest-house'
+import { RETAIL_KPI_ROWS, RETAIL_INVENTORY_ROWS } from './retail'
+import { STAFF_KPI_ROWS } from './staff'
 
 /**
  * Arrangement regression guard (overhaul Duty 1, Section 2.5).
@@ -31,18 +31,18 @@ import { STAFF_KPI_ROWS } from './staff';
  */
 
 function idsOf<T>(rows: StatCardConfig<T>[][]): string[] {
-  return rows.flat().map((card) => card.id);
+  return rows.flat().map((card) => card.id)
 }
 
 function contentOf<T>(
   rows: StatCardConfig<T>[][],
-  data: T,
+  data: T
 ): Map<string, ReturnType<StatCardConfig<T>['build']>> {
-  return new Map(rows.flat().map((card) => [card.id, card.build(data)]));
+  return new Map(rows.flat().map((card) => [card.id, card.build(data)]))
 }
 
 /** Structural view for cross-vertical checks; no data/behaviour involved. */
-type CardShell = Pick<StatCardConfig<never>, 'id' | 'label' | 'icon' | 'span'>;
+type CardShell = Pick<StatCardConfig<never>, 'id' | 'label' | 'icon' | 'span'>
 
 function shellsOf<T>(rows: StatCardConfig<T>[][]): CardShell[] {
   return rows.flat().map((card) => ({
@@ -50,7 +50,7 @@ function shellsOf<T>(rows: StatCardConfig<T>[][]): CardShell[] {
     label: card.label,
     icon: card.icon,
     span: card.span,
-  }));
+  }))
 }
 
 describe('per-vertical KPI arrangements', () => {
@@ -60,8 +60,8 @@ describe('per-vertical KPI arrangements', () => {
       'active-subscribers',
       'work-orders',
       'support-queue',
-    ]);
-  });
+    ])
+  })
 
   it('chemist keeps its metrics and value sources', () => {
     const data: ChemistDashboardData = {
@@ -74,20 +74,20 @@ describe('per-vertical KPI arrangements', () => {
       expiredBatches: [],
       topSellers: [],
       alerts: [],
-    };
+    }
     expect(idsOf(CHEMIST_KPI_ROWS)).toEqual([
       'today-sales',
       'month-sales',
       'low-stock',
       'products',
-    ]);
-    const content = contentOf(CHEMIST_KPI_ROWS, data);
-    expect(content.get('today-sales')?.value).toBe('KES 12,500');
-    expect(content.get('month-sales')?.value).toBe('KES 340,000');
-    expect(content.get('low-stock')?.footnote).toBe('Needs restocking');
-    expect(content.get('low-stock')?.footnoteTone).toBe('critical');
-    expect(content.get('products')?.value).toBe('48');
-  });
+    ])
+    const content = contentOf(CHEMIST_KPI_ROWS, data)
+    expect(content.get('today-sales')?.value).toBe('KES 12,500')
+    expect(content.get('month-sales')?.value).toBe('KES 340,000')
+    expect(content.get('low-stock')?.footnote).toBe('Needs restocking')
+    expect(content.get('low-stock')?.footnoteTone).toBe('critical')
+    expect(content.get('products')?.value).toBe('48')
+  })
 
   it('restaurant keeps its metrics and value sources', () => {
     const data: RestaurantDashboardData = {
@@ -99,19 +99,21 @@ describe('per-vertical KPI arrangements', () => {
       openOrders: [],
       topMenuItems: [],
       alerts: [],
-    };
+    }
     expect(idsOf(RESTAURANT_KPI_ROWS)).toEqual([
       'today-revenue',
-      'open-tables',
+      'open-orders',
       'closed-today',
       'pending-value',
-    ]);
-    const content = contentOf(RESTAURANT_KPI_ROWS, data);
-    expect(content.get('today-revenue')?.value).toBe('KES 48,000');
-    expect(content.get('open-tables')?.value).toBe('3');
-    expect(content.get('open-tables')?.footnote).toBe('KES 12,000 pending');
-    expect(content.get('closed-today')?.value).toBe('9');
-  });
+    ])
+    const content = contentOf(RESTAURANT_KPI_ROWS, data)
+    expect(content.get('today-revenue')?.value).toBe('KES 48,000')
+    expect(content.get('today-revenue')?.sparklineData).toBeUndefined()
+    expect(content.get('open-orders')?.value).toBe('3')
+    expect(content.get('open-orders')?.footnote).toBe('KES 12,000 pending')
+    expect(content.get('closed-today')?.value).toBe('9')
+    expect(content.get('pending-value')?.sparklineData).toBeUndefined()
+  })
 
   it('school keeps its metrics and value sources', () => {
     const data: SchoolDashboardData = {
@@ -129,19 +131,19 @@ describe('per-vertical KPI arrangements', () => {
       },
       overdueInvoices: [],
       recentPayments: [],
-    };
+    }
     expect(idsOf(SCHOOL_KPI_ROWS)).toEqual([
       'total-students',
       'active-classes',
       'fees-collected',
       'outstanding',
-    ]);
-    const content = contentOf(SCHOOL_KPI_ROWS, data);
-    expect(content.get('total-students')?.value).toBe('240');
-    expect(content.get('fees-collected')?.value).toBe('KES 900,000');
-    expect(content.get('outstanding')?.value).toBe('KES 300,000');
-    expect(content.get('outstanding')?.footnote).toBe('25% unpaid');
-  });
+    ])
+    const content = contentOf(SCHOOL_KPI_ROWS, data)
+    expect(content.get('total-students')?.value).toBe('240')
+    expect(content.get('fees-collected')?.value).toBe('KES 900,000')
+    expect(content.get('outstanding')?.value).toBe('KES 300,000')
+    expect(content.get('outstanding')?.footnote).toBe('25% unpaid')
+  })
 
   it('wholesale keeps its metrics and compacts long values', () => {
     const data: WholesaleDashboardData = {
@@ -155,18 +157,18 @@ describe('per-vertical KPI arrangements', () => {
       topDebtors: [],
       topSellers: [],
       alerts: [],
-    };
+    }
     expect(idsOf(WHOLESALE_KPI_ROWS)).toEqual([
       'today-sales',
       'month-sales',
       'low-stock',
       'total-skus',
-    ]);
-    const content = contentOf(WHOLESALE_KPI_ROWS, data);
-    expect(content.get('month-sales')?.value).toBe('KES 2.4M');
-    expect(content.get('month-sales')?.fullValue).toBe('KES 2,400,000');
-    expect(content.get('low-stock')?.footnote).toBe('All levels healthy');
-  });
+    ])
+    const content = contentOf(WHOLESALE_KPI_ROWS, data)
+    expect(content.get('month-sales')?.value).toBe('KES 2.4M')
+    expect(content.get('month-sales')?.fullValue).toBe('KES 2,400,000')
+    expect(content.get('low-stock')?.footnote).toBe('All levels healthy')
+  })
 
   it('guest house keeps its metrics, occupancy badge and profit tone', () => {
     const data: GuestHouseDashboardData = {
@@ -180,25 +182,25 @@ describe('per-vertical KPI arrangements', () => {
       departureAlerts: { overdue: [], today: [], tomorrow: [] },
       fastMovingStock: [],
       lowStockItems: [],
-    };
+    }
     expect(idsOf(GUEST_HOUSE_KPI_ROWS)).toEqual([
       'occupied-rooms',
       'revenue-mtd',
       'profit-mtd',
       'outstanding',
-    ]);
-    const content = contentOf(GUEST_HOUSE_KPI_ROWS, data);
-    expect(content.get('occupied-rooms')?.value).toBe('8');
-    expect(content.get('occupied-rooms')?.valueSuffix).toBe('/ 12');
+    ])
+    const content = contentOf(GUEST_HOUSE_KPI_ROWS, data)
+    expect(content.get('occupied-rooms')?.value).toBe('8')
+    expect(content.get('occupied-rooms')?.valueSuffix).toBe('/ 12')
     expect(content.get('occupied-rooms')?.trailing).toEqual({
       kind: 'badge',
       text: '67%',
       tone: 'blue',
-    });
-    expect(content.get('revenue-mtd')?.value).toBe('KES 240,000');
-    expect(content.get('profit-mtd')?.valueTone).toBe('success');
-    expect(content.get('outstanding')?.valueTone).toBe('default');
-  });
+    })
+    expect(content.get('revenue-mtd')?.value).toBe('KES 240,000')
+    expect(content.get('profit-mtd')?.valueTone).toBe('success')
+    expect(content.get('outstanding')?.valueTone).toBe('default')
+  })
 
   it('retail keeps its KPI and inventory-snapshot arrangements', () => {
     const data: DashboardData = {
@@ -225,31 +227,31 @@ describe('per-vertical KPI arrangements', () => {
         stockHealthPct: 80,
       },
       recommendedActions: [],
-    };
+    }
     expect(idsOf(RETAIL_KPI_ROWS)).toEqual([
       'today-sales',
       'expenses',
       'low-stock',
       'profit',
-    ]);
+    ])
     expect(idsOf(RETAIL_INVENTORY_ROWS)).toEqual([
       'inventory-healthy',
       'inventory-low',
       'inventory-out-of-stock',
       'inventory-stock-health',
-    ]);
-    const kpis = contentOf(RETAIL_KPI_ROWS, data);
-    expect(kpis.get('today-sales')?.value).toBe('KES 30,000');
-    expect(kpis.get('expenses')?.value).toBe('KES 10,000');
-    expect(kpis.get('low-stock')?.valueSuffix).toBe('items');
-    expect(kpis.get('profit')?.valueTone).toBe('success');
-    const inventory = contentOf(RETAIL_INVENTORY_ROWS, data);
-    expect(inventory.get('inventory-out-of-stock')?.value).toBe('5');
+    ])
+    const kpis = contentOf(RETAIL_KPI_ROWS, data)
+    expect(kpis.get('today-sales')?.value).toBe('KES 30,000')
+    expect(kpis.get('expenses')?.value).toBe('KES 10,000')
+    expect(kpis.get('low-stock')?.valueSuffix).toBe('items')
+    expect(kpis.get('profit')?.valueTone).toBe('success')
+    const inventory = contentOf(RETAIL_INVENTORY_ROWS, data)
+    expect(inventory.get('inventory-out-of-stock')?.value).toBe('5')
     expect(inventory.get('inventory-out-of-stock')?.footnoteTone).toBe(
-      'critical',
-    );
-    expect(inventory.get('inventory-stock-health')?.value).toBe('80%');
-  });
+      'critical'
+    )
+    expect(inventory.get('inventory-stock-health')?.value).toBe('80%')
+  })
 
   it('staff keeps its metrics and task tone', () => {
     const data: StaffDashboardData = {
@@ -267,19 +269,19 @@ describe('per-vertical KPI arrangements', () => {
       attentionFeed: [],
       lowStockWatchList: [],
       recommendedActions: [],
-    };
+    }
     expect(idsOf(STAFF_KPI_ROWS)).toEqual([
       'today-sales',
       'low-stock',
       'total-inventory',
       'tasks-done',
-    ]);
-    const content = contentOf(STAFF_KPI_ROWS, data);
-    expect(content.get('today-sales')?.value).toBe('14');
-    expect(content.get('today-sales')?.valueSuffix).toBe('units');
-    expect(content.get('low-stock')?.footnote).toBe('All healthy');
-    expect(content.get('tasks-done')?.footnoteTone).toBe('success');
-  });
+    ])
+    const content = contentOf(STAFF_KPI_ROWS, data)
+    expect(content.get('today-sales')?.value).toBe('14')
+    expect(content.get('today-sales')?.valueSuffix).toBe('units')
+    expect(content.get('low-stock')?.footnote).toBe('All healthy')
+    expect(content.get('tasks-done')?.footnoteTone).toBe('success')
+  })
 
   it('every card has a unique id and a rendered value', () => {
     const arrangements: Array<{ name: string; cards: CardShell[] }> = [
@@ -292,19 +294,19 @@ describe('per-vertical KPI arrangements', () => {
       { name: 'retail', cards: shellsOf(RETAIL_KPI_ROWS) },
       { name: 'retail-inventory', cards: shellsOf(RETAIL_INVENTORY_ROWS) },
       { name: 'staff', cards: shellsOf(STAFF_KPI_ROWS) },
-    ];
+    ]
 
     for (const { name, cards } of arrangements) {
-      const ids = cards.map((card) => card.id);
-      expect(ids.length, `${name} has cards`).toBeGreaterThan(0);
-      expect(new Set(ids).size, `${name} ids are unique`).toBe(ids.length);
+      const ids = cards.map((card) => card.id)
+      expect(ids.length, `${name} has cards`).toBeGreaterThan(0)
+      expect(new Set(ids).size, `${name} ids are unique`).toBe(ids.length)
       for (const card of cards) {
-        expect(card.label, `${name}/${card.id} has a label`).not.toBe('');
-        expect(card.icon, `${name}/${card.id} has an icon`).toBeTruthy();
+        expect(card.label, `${name}/${card.id} has a label`).not.toBe('')
+        expect(card.icon, `${name}/${card.id} has an icon`).toBeTruthy()
         expect([1, 2], `${name}/${card.id} has a valid span`).toContain(
-          card.span ?? 1,
-        );
+          card.span ?? 1
+        )
       }
     }
-  });
-});
+  })
+})

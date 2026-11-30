@@ -240,9 +240,7 @@ export function IspDashboard() {
                 : '—'
             }
             purchaseTrendPct={undefined}
-            purchaseTrendLabel={
-              totalSubs > 0 ? `${activePct}% active` : '—'
-            }
+            purchaseTrendLabel={totalSubs > 0 ? `${activePct}% active` : '—'}
             topHref="/finance"
             bottomHref="/subscribers"
             className="h-full"
@@ -250,11 +248,10 @@ export function IspDashboard() {
         </div>
         <div className="lg:col-span-4">
           <BentoGrowthCard
-            title="Subscriber Growth Velocity"
+            title="Subscriber Status"
             currentCount={`${data.subscribers.total}`}
-            currentDelta={activePct >= 70 ? `+Healthy` : 'Needs Attention'}
             currentProgressPct={activePct}
-            footerLeftLabel="Fleet health score"
+            footerLeftLabel="Active share"
             footerRightLabel={`${data.subscribers.active} active / ${totalSubs} total`}
             className="h-full"
           />

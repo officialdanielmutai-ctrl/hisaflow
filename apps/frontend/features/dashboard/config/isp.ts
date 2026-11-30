@@ -1,13 +1,13 @@
-import { CircleDollarSign, Headphones, Radio, Wrench } from 'lucide-react';
-import type { IspDashboardData } from '@/services/isp.service';
-import type { StatCardConfig } from '@/components/system/StatCard';
-import { formatGrouped, formatKpiNumber } from '@/lib/kpi-format';
+import { CircleDollarSign, Headphones, Radio, Wrench } from 'lucide-react'
+import type { IspDashboardData } from '@/services/isp.service'
+import type { StatCardConfig } from '@/components/system/StatCard'
+import { formatGrouped, formatKpiNumber } from '@/lib/kpi-format'
 
 /** Format a PeriodComparison delta for display, returning undefined when there
  *  is no prior data so the StatCard simply omits the badge. */
 function fmtDelta(deltaPct: number | null | undefined): string | undefined {
-  if (deltaPct == null) return undefined;
-  return `${deltaPct >= 0 ? '+' : ''}${deltaPct}%`;
+  if (deltaPct == null) return undefined
+  return `${deltaPct >= 0 ? '+' : ''}${deltaPct}%`
 }
 
 /**
@@ -27,13 +27,13 @@ export const ISP_KPI_ROWS: StatCardConfig<IspDashboardData>[][] = [
       cardTone: 'hero',
       href: '/finance',
       build: (data) => {
-        const revenue = formatKpiNumber(data.monthlyRevenue);
+        const revenue = formatKpiNumber(data.monthlyRevenue)
         const arpu =
           data.subscribers.active > 0
             ? Math.round(data.monthlyRevenue / data.subscribers.active)
-            : 0;
-        const cmp = data.revenueComparison;
-        const deltaValue = fmtDelta(cmp?.deltaPct);
+            : 0
+        const cmp = data.revenueComparison
+        const deltaValue = fmtDelta(cmp?.deltaPct)
         return {
           sublabel: 'Recurring Invoicing',
           value: `KES ${revenue.display}`,
@@ -51,13 +51,10 @@ export const ISP_KPI_ROWS: StatCardConfig<IspDashboardData>[][] = [
               tone: (cmp!.deltaPct ?? 0) >= 0 ? 'success' : 'critical',
             },
           }),
-          sparklineData:
-            data.dailySeries?.revenue && data.dailySeries.revenue.length > 0
-              ? data.dailySeries.revenue.map((b) => b.value)
-              : data.monthlyRevenue > 0
-                ? [0, 0, 0, 0, 0, 0, data.monthlyRevenue]
-                : [0, 0, 0, 0, 0, 0, 0],
-        };
+          ...(data.dailySeries?.revenue?.length
+            ? { sparklineData: data.dailySeries.revenue.map((b) => b.value) }
+            : {}),
+        }
       },
     },
     {
@@ -67,9 +64,9 @@ export const ISP_KPI_ROWS: StatCardConfig<IspDashboardData>[][] = [
       cardTone: 'emerald',
       href: '/subscribers',
       build: (data) => {
-        const total = data.subscribers.total || 0;
+        const total = data.subscribers.total || 0
         const activePct =
-          total > 0 ? Math.round((data.subscribers.active / total) * 100) : 0;
+          total > 0 ? Math.round((data.subscribers.active / total) * 100) : 0
         return {
           sublabel: `Total Fleet: ${total}`,
           value: `${data.subscribers.active}`,
@@ -84,7 +81,7 @@ export const ISP_KPI_ROWS: StatCardConfig<IspDashboardData>[][] = [
             max: 100,
             label: 'Online',
           },
-        };
+        }
       },
     },
   ],
@@ -105,14 +102,12 @@ export const ISP_KPI_ROWS: StatCardConfig<IspDashboardData>[][] = [
             : 'No pending field dispatches',
         trailing:
           data.scheduledWorkOrders > 0
-            ? { kind: 'badge', text: `${data.scheduledWorkOrders} Pending`, tone: 'amber' }
+            ? {
+                kind: 'badge',
+                text: `${data.scheduledWorkOrders} Pending`,
+                tone: 'amber',
+              }
             : { kind: 'badge', text: 'All Clear', tone: 'emerald' },
-        progress: {
-          value: Math.max(0, 100 - data.scheduledWorkOrders * 15),
-          max: 100,
-          label: 'Crew Utilization',
-          targetLabel: `${data.scheduledWorkOrders} Jobs`,
-        },
       }),
     },
     {
@@ -133,12 +128,10 @@ export const ISP_KPI_ROWS: StatCardConfig<IspDashboardData>[][] = [
           data.openTickets > 0
             ? { kind: 'badge', text: `${data.openTickets} Open`, tone: 'rose' }
             : { kind: 'badge', text: 'Resolved', tone: 'emerald' },
-        // Use real ticket-series data when available; fall back to honest zeros
-        sparklineData:
-          data.dailySeries?.tickets && data.dailySeries.tickets.length > 0
-            ? data.dailySeries.tickets.map((b) => b.value)
-            : [0, 0, 0, 0, 0, 0, 0],
+        ...(data.dailySeries?.tickets?.length
+          ? { sparklineData: data.dailySeries.tickets.map((b) => b.value) }
+          : {}),
       }),
     },
   ],
-];
+]

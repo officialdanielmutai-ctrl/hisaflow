@@ -159,73 +159,7 @@ export function SchoolDashboard() {
     }))
   })()
 
-  const schoolTab2Bars = (() => {
-    const total = Math.max(data.fees.totalInvoices, 1)
-    const paid = data.fees.paidCount
-    const unpaid = Math.max(0, data.fees.totalInvoices - paid)
-    return [
-      {
-        day: 'Mon',
-        tag: `${paid} paid`,
-        pct: data.fees.totalInvoices > 0 ? Math.round((paid / total) * 100) : 0,
-        isHighlight: true,
-      },
-      {
-        day: 'Tue',
-        tag: `${unpaid} due`,
-        pct: data.fees.totalInvoices > 0 ? Math.round((unpaid / total) * 100) : 0,
-      },
-      {
-        day: 'Wed',
-        tag: `${data.fees.collectionRate}%`,
-        pct: data.fees.collectionRate,
-      },
-      {
-        day: 'Thu',
-        tag: `${data.fees.totalInvoices} inv`,
-        pct: data.fees.totalInvoices > 0 ? 100 : 0,
-        isHighlight: data.fees.totalInvoices > 0,
-      },
-      {
-        day: 'Fri',
-        tag:
-          data.fees.totalCollected > 0
-            ? `KES ${Math.round(data.fees.totalCollected / 1000)}k`
-            : 'KES 0',
-        pct:
-          data.fees.totalExpected > 0
-            ? Math.min(
-                100,
-                Math.round(
-                  (data.fees.totalCollected / data.fees.totalExpected) * 100
-                )
-              )
-            : 0,
-      },
-      {
-        day: 'Sat',
-        tag:
-          data.fees.outstanding > 0
-            ? `KES ${Math.round(data.fees.outstanding / 1000)}k`
-            : 'Cleared',
-        pct:
-          data.fees.totalExpected > 0
-            ? Math.min(
-                100,
-                Math.round(
-                  (data.fees.outstanding / data.fees.totalExpected) * 100
-                )
-              )
-            : 0,
-      },
-      {
-        day: 'Sun',
-        tag: `${data.fees.collectionRate}%`,
-        pct: data.fees.collectionRate,
-        isHighlight: data.fees.collectionRate >= 50,
-      },
-    ]
-  })()
+  const schoolTab2Bars = undefined
 
   return (
     <div className="flex flex-col gap-6 pb-24">
@@ -265,9 +199,6 @@ export function SchoolDashboard() {
           <BentoGrowthCard
             title="Term Collection Velocity"
             currentCount={`${data.fees.collectionRate}%`}
-            currentDelta={
-              data.fees.collectionRate >= 50 ? '+Good' : 'Below Target'
-            }
             currentProgressPct={data.fees.collectionRate}
             footerLeftLabel="Invoices paid this term"
             footerRightLabel={`${data.fees.paidCount} / ${data.fees.totalInvoices} settled`}

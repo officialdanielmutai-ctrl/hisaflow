@@ -1,13 +1,13 @@
-import { AlertTriangle, Bed, TrendingUp } from 'lucide-react';
-import type { GuestHouseDashboardData } from '@/services/analytics.service';
-import type { StatCardConfig } from '@/components/system/StatCard';
-import { formatKpiNumber } from '@/lib/kpi-format';
+import { AlertTriangle, Bed, TrendingUp } from 'lucide-react'
+import type { GuestHouseDashboardData } from '@/services/analytics.service'
+import type { StatCardConfig } from '@/components/system/StatCard'
+import { formatKpiNumber } from '@/lib/kpi-format'
 
 /** Format a PeriodComparison delta for display, returning undefined when there
  *  is no prior data so the StatCard simply omits the badge. */
 function fmtDelta(deltaPct: number | null | undefined): string | undefined {
-  if (deltaPct == null) return undefined;
-  return `${deltaPct >= 0 ? '+' : ''}${deltaPct}%`;
+  if (deltaPct == null) return undefined
+  return `${deltaPct >= 0 ? '+' : ''}${deltaPct}%`
 }
 
 /**
@@ -49,9 +49,9 @@ export const GUEST_HOUSE_KPI_ROWS: StatCardConfig<GuestHouseDashboardData>[][] =
         cardTone: 'neutral',
         href: '/finance',
         build: (data) => {
-          const revenue = formatKpiNumber(data.revenueThisMonth);
-          const cmp = data.revenueComparison;
-          const deltaValue = fmtDelta(cmp?.deltaPct);
+          const revenue = formatKpiNumber(data.revenueThisMonth)
+          const cmp = data.revenueComparison
+          const deltaValue = fmtDelta(cmp?.deltaPct)
           return {
             value: `KES ${revenue.display}`,
             fullValue: `KES ${revenue.full}`,
@@ -63,13 +63,10 @@ export const GUEST_HOUSE_KPI_ROWS: StatCardConfig<GuestHouseDashboardData>[][] =
                 tone: (cmp!.deltaPct ?? 0) >= 0 ? 'success' : 'critical',
               },
             }),
-            sparklineData:
-              data.dailySeries?.revenue && data.dailySeries.revenue.length > 0
-                ? data.dailySeries.revenue.map((b) => b.value)
-                : data.revenueThisMonth > 0
-                  ? [0, 0, 0, 0, 0, 0, data.revenueThisMonth]
-                  : [0, 0, 0, 0, 0, 0, 0],
-          };
+            ...(data.dailySeries?.revenue?.length
+              ? { sparklineData: data.dailySeries.revenue.map((b) => b.value) }
+              : {}),
+          }
         },
       },
     ],
@@ -82,24 +79,20 @@ export const GUEST_HOUSE_KPI_ROWS: StatCardConfig<GuestHouseDashboardData>[][] =
         cardTone: 'neutral',
         href: '/finance',
         build: (data) => {
-          const profit = formatKpiNumber(data.profitThisMonth);
-          const isProfitable = data.profitThisMonth >= 0;
+          const profit = formatKpiNumber(data.profitThisMonth)
+          const isProfitable = data.profitThisMonth >= 0
           return {
             value: `KES ${profit.display}`,
             fullValue: `KES ${profit.full}`,
             valueTone: isProfitable ? 'success' : 'critical',
-            footnote: isProfitable ? 'Operating at surplus' : 'Operating deficit',
+            footnote: isProfitable
+              ? 'Operating at surplus'
+              : 'Operating deficit',
             footnoteTone: isProfitable ? 'success' : 'critical',
             // Profit delta is derived from revenueComparison since the backend
             // doesn't yet expose a separate profitComparison — omit badge if
             // no prior data to avoid fabrication.
-            sparklineData:
-              data.dailySeries?.revenue && data.dailySeries.revenue.length > 0
-                ? data.dailySeries.revenue.map((b) => b.value)
-                : data.profitThisMonth !== 0
-                  ? [0, 0, 0, 0, 0, 0, Math.abs(data.profitThisMonth)]
-                  : [0, 0, 0, 0, 0, 0, 0],
-          };
+          }
         },
       },
       {
@@ -110,23 +103,18 @@ export const GUEST_HOUSE_KPI_ROWS: StatCardConfig<GuestHouseDashboardData>[][] =
         cardTone: 'neutral',
         href: '/finance',
         build: (data) => {
-          const outstanding = formatKpiNumber(data.outstandingBalance);
-          const hasDebt = data.outstandingBalance > 0;
-          const collectionPct = data.collectionHealthPct ?? (hasDebt ? 68 : 100);
+          const outstanding = formatKpiNumber(data.outstandingBalance)
+          const hasDebt = data.outstandingBalance > 0
           return {
             value: `KES ${outstanding.display}`,
             fullValue: `KES ${outstanding.full}`,
             valueTone: hasDebt ? 'critical' : 'default',
-            footnote: hasDebt ? 'Pending guest settlement' : 'All folios cleared',
+            footnote: hasDebt
+              ? 'Pending guest settlement'
+              : 'All folios cleared',
             footnoteTone: hasDebt ? 'critical' : 'success',
-            progress: {
-              value: collectionPct,
-              max: 100,
-              label: 'Collection Health',
-              targetLabel: hasDebt ? 'KES due' : '100% Settled',
-            },
-          };
+          }
         },
       },
     ],
-  ];
+  ]
