@@ -14,6 +14,10 @@ describe('kpi number formatting', () => {
     expect(result.full).toBe('48,350');
   });
 
+  it('keeps hundreds as full values instead of rounding them to zero thousands', () => {
+    expect(formatKpiNumber(450).display).toBe('450');
+  });
+
   it('compacts large values but keeps the full value available', () => {
     const result = formatKpiNumber(1_200_000);
     expect(result.display).toMatch(/^1\.2M$/);

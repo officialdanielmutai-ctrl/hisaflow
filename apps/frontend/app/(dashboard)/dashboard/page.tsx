@@ -304,7 +304,7 @@ function RetailDashboard() {
     const max = Math.max(...buckets.map((b) => b.value), 0)
     return buckets.map((b) => ({
       day: b.label,
-      tag: b.value > 0 ? `KES ${Math.round(b.value / 1000)}k` : '—',
+      tag: b.value > 0 ? `KES ${formatKpiNumber(b.value).display}` : '—',
       pct: max > 0 ? Math.round((b.value / max) * 100) : 0,
       isHighlight: b.value === max && b.value > 0,
     }))
@@ -316,7 +316,7 @@ function RetailDashboard() {
     const max = Math.max(...buckets.map((b) => b.value), 0)
     return buckets.map((b) => ({
       day: b.label,
-      tag: b.value > 0 ? `KES ${Math.round(b.value / 1000)}k` : '—',
+      tag: b.value > 0 ? `KES ${formatKpiNumber(b.value).display}` : '—',
       pct: max > 0 ? Math.round((b.value / max) * 100) : 0,
       isHighlight: b.value === max && b.value > 0,
     }))
@@ -405,10 +405,8 @@ function RetailDashboard() {
           <BentoGrowthCard
             title="Sales Throughput Velocity"
             currentCount={`KES ${formatKpiNumber(data.kpis.todaySales).display}`}
-            currentDelta={data.kpis.salesTrendLabel}
-            currentProgressPct={data.inventorySnapshot.stockHealthPct}
-            footerLeftLabel="Store catalog health"
-            footerRightLabel={`${data.inventorySnapshot.healthy} of ${data.inventorySnapshot.total} SKUs healthy`}
+            footerLeftLabel="Sales trend vs yesterday"
+            footerRightLabel={data.kpis.salesTrendLabel}
             className="h-full"
           />
         </div>
