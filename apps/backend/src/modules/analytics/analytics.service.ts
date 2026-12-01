@@ -10,6 +10,7 @@ import type {
   SeriesBucket,
 } from './time-buckets';
 import { VerticalAnalyticsService } from './vertical-analytics.service';
+import { FinanceBreakdownService } from '../finance/finance-breakdown.service';
 import { inventoryDisplayName } from '../inventory/inventory-display-name';
 import { DashboardQueryDto } from './dto/dashboard-query.dto';
 import {
@@ -57,6 +58,7 @@ export class AnalyticsService {
     private readonly prisma: PrismaService,
     private readonly configService: ConfigService,
     private readonly verticalAnalytics: VerticalAnalyticsService,
+    private readonly financeBreakdown: FinanceBreakdownService,
   ) {}
 
   async getDashboardSummary(
@@ -129,6 +131,17 @@ export class AnalyticsService {
 
     const businessType = orgRecord?.businessType ?? 'DUKA';
     const actions = await this.getRecommendedActions(organizationId, businessType);
+    const financeEnd = new Date(
+      Math.max(resolved.end.getTime(), now.getTime(), sevenDayWindow.end.getTime()) - 1,
+    );
+    const finance = await this.financeBreakdown.getBreakdown(
+      organizationId,
+      earliestFetchStart,
+      financeEnd,
+    );
+    const profitEntries = finance.netProfitEntries
+      .map(({ timestamp, amount }) => ({ timestamp, value: amount }))
+      .filter((entry) => entry.value !== 0);
 
     let todaySales = 0;
     let todayExpenses = 0;
@@ -180,8 +193,18 @@ export class AnalyticsService {
       (p) => Number(p.quantity) <= Number(p.reorderThreshold) && Number(p.reorderThreshold) > 0,
     ).length;
 
-    const profitEstimate = roundMoney(todaySales - todayExpenses);
-    const yesterdayProfit = roundMoney(yesterdaySales - yesterdayExpenses);
+    const { end: todayEnd } = eatDayBounds(0, now);
+    const { end: yesterdayEnd } = eatDayBounds(-1, now);
+    const profitEstimate = roundMoney(
+      profitEntries
+        .filter((entry) => entry.timestamp >= todayStart && entry.timestamp < todayEnd)
+        .reduce((sum, entry) => sum + entry.value, 0),
+    );
+    const yesterdayProfit = roundMoney(
+      profitEntries
+        .filter((entry) => entry.timestamp >= yesterdayStart && entry.timestamp < yesterdayEnd)
+        .reduce((sum, entry) => sum + entry.value, 0),
+    );
     let profitTrendPct = 0;
     if (yesterdayProfit === 0 && profitEstimate > 0) {
       profitTrendPct = 100;
@@ -246,8 +269,20 @@ export class AnalyticsService {
       purchaseEntries,
     );
 
-    const currProfitTotal = roundMoney(currSales.total - currExpenses.total);
-    const prevProfitTotal = roundMoney(prevSales.total - prevExpenses.total);
+    const currProfit = buildZeroFilledSeries(
+      resolved.start,
+      resolved.end,
+      resolved.range.granularity,
+      profitEntries,
+    );
+    const prevProfit = buildZeroFilledSeries(
+      resolved.previousStart,
+      resolved.previousEnd,
+      resolved.range.granularity,
+      profitEntries,
+    );
+    const currProfitTotal = currProfit.total;
+    const prevProfitTotal = prevProfit.total;
 
     // Performance chart & 7-day sparklines: use selected range if daily/monthly,
     // or 7-day EAT daily series when viewing sub-day presets ('today', 'yesterday', '12h', '24h').
@@ -293,11 +328,12 @@ export class AnalyticsService {
       'day',
       purchaseEntries,
     ).buckets;
-    const sevenDayProfit: SeriesBucket[] = sevenDaySales.map((s, idx) => ({
-      ...s,
-      value: roundMoney(s.value - (sevenDayExpenses[idx]?.value ?? 0)),
-      count: s.count + (sevenDayExpenses[idx]?.count ?? 0),
-    }));
+    const sevenDayProfit = buildZeroFilledSeries(
+      sevenDayWindow.start,
+      sevenDayWindow.end,
+      'day',
+      profitEntries,
+    ).buckets;
 
     const computeGrowthFor = (presetKey: '12h' | '24h' | 'week' | 'month'): GrowthTimeframeBucket => {
       const w = resolveAnalyticsRange({ preset: presetKey }, now);
@@ -408,12 +444,6 @@ export class AnalyticsService {
             : null;
         }
         if (metric === 'profit.estimate') {
-          if (tx.type === 'SALE') {
-            return { timestamp: ts, value: effectiveTransactionSaleAmount(tx) };
-          }
-          if (tx.type === 'PURCHASE') {
-            return { timestamp: ts, value: -effectiveTransactionPurchaseAmount(tx) };
-          }
           return null;
         }
         return tx.type === 'SALE'
@@ -421,6 +451,19 @@ export class AnalyticsService {
           : null;
       })
       .filter((entry): entry is { timestamp: Date; value: number } => entry !== null);
+
+    if (metric === 'profit.estimate') {
+      const finance = await this.financeBreakdown.getBreakdown(
+        organizationId,
+        resolved.previousStart,
+        new Date(resolved.end.getTime() - 1),
+      );
+      entries.push(
+        ...finance.netProfitEntries
+          .map(({ timestamp, amount }) => ({ timestamp, value: amount }))
+          .filter((entry) => entry.value !== 0),
+      );
+    }
 
     const currentSeries = buildZeroFilledSeries(
       resolved.start,

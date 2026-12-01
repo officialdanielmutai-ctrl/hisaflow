@@ -2,6 +2,7 @@ import { ConfigService } from '@nestjs/config';
 import { PrismaService } from '../../infrastructure/prisma.service';
 import { AnalyticsService } from './analytics.service';
 import { VerticalAnalyticsService } from './vertical-analytics.service';
+import { FinanceBreakdownService } from '../finance/finance-breakdown.service';
 
 jest.mock('openai', () => ({
   __esModule: true,
@@ -14,7 +15,7 @@ const MockedOpenAI = OpenAI as unknown as jest.Mock;
 const ORG = 'org_a';
 const OTHER_ORG = 'org_b';
 
-function build(opts: { todayTx?: any[]; yesterdayTx?: any[]; items?: any[]; alerts?: any[]; topSellers?: any[]; businessType?: string; baseUrl?: string; apiKey?: string } = {}) {
+function build(opts: { todayTx?: any[]; yesterdayTx?: any[]; items?: any[]; alerts?: any[]; topSellers?: any[]; businessType?: string; baseUrl?: string; apiKey?: string; profitEntries?: { timestamp: Date; amount: number }[] } = {}) {
   const items = opts.items ?? [];
   const inventoryItem = {
     findMany: jest.fn(async (args: any) =>
@@ -43,13 +44,20 @@ function build(opts: { todayTx?: any[]; yesterdayTx?: any[]; items?: any[]; aler
     getRestaurantDashboard: jest.fn(async () => ({ kind: 'restaurant' })),
     getWholesaleDashboard: jest.fn(async () => ({ kind: 'wholesale' })),
   };
+  const financeBreakdown = {
+    getBreakdown: jest.fn(async () => ({
+      netProfit: (opts.profitEntries ?? []).reduce((sum, entry) => sum + entry.amount, 0),
+      netProfitEntries: opts.profitEntries ?? [],
+    })),
+  };
 
   const service = new AnalyticsService(
     { db } as unknown as PrismaService,
     configService as unknown as ConfigService,
     verticalAnalytics as unknown as VerticalAnalyticsService,
+    financeBreakdown as unknown as FinanceBreakdownService,
   );
-  return { service, inventoryItem, inventoryTransaction, alert, checklistItem, organization, configService, verticalAnalytics, db };
+  return { service, inventoryItem, inventoryTransaction, alert, checklistItem, organization, configService, verticalAnalytics, financeBreakdown, db };
 }
 
 describe('AnalyticsService', () => {
@@ -70,6 +78,7 @@ describe('AnalyticsService', () => {
     it('computes sales, expenses, profit and inventory health for the org', async () => {
       const { service } = build({
         items,
+        profitEntries: [{ timestamp: new Date(), amount: 120 }],
         todayTx: [
           { type: 'SALE', quantityChange: -3, item: { sellingPrice: 100, costPrice: 60 } },
           { type: 'PURCHASE', quantityChange: 2, item: { sellingPrice: 100, costPrice: 50 } },
@@ -89,7 +98,7 @@ describe('AnalyticsService', () => {
         expensesTrendIsNegative: true,
         expensesTrendPct: 100,
         lowStockCount: 2,
-        profitEstimate: 200,
+        profitEstimate: 120,
         profitTrendLabel: '+100%',
         profitTrendIsPositive: true,
         profitTrendPct: 100,

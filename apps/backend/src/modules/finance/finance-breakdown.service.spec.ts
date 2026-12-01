@@ -88,6 +88,9 @@ describe('FinanceBreakdownService — guest house', () => {
     expect(result.maintenanceCosts).toBe(300);
     expect(result.operatingExpenses).toBe(400);
     expect(result.netProfit).toBe(1130);
+    expect(
+      result.netProfitEntries.reduce((sum, entry) => sum + entry.amount, 0),
+    ).toBeCloseTo(result.netProfit, 2);
 
     const roomGroup = result.breakdowns.find((group) => group.key === 'revenue-source');
     expect(roomGroup?.title).toBe('Revenue by room');
@@ -131,6 +134,9 @@ describe('FinanceBreakdownService — ISP', () => {
     const result = await service.getBreakdown(ORG, START, END);
 
     expect(result.revenue).toBe(2000);
+    expect(
+      result.netProfitEntries.reduce((sum, entry) => sum + entry.amount, 0),
+    ).toBeCloseTo(result.netProfit, 2);
     expect(result.breakdowns).toContainEqual({
       key: 'revenue-source',
       title: 'Revenue by plan',
@@ -172,6 +178,9 @@ describe('FinanceBreakdownService — school', () => {
 
     expect(result.revenue).toBe(10050); // 10,000 fees + 50 book sales
     expect(result.cogs).toBe(20);
+    expect(
+      result.netProfitEntries.reduce((sum, entry) => sum + entry.amount, 0),
+    ).toBeCloseTo(result.netProfit, 2);
     expect(result.breakdowns).toContainEqual({
       key: 'revenue-source',
       title: 'Fees collected by class',
@@ -211,6 +220,9 @@ describe('FinanceBreakdownService — retail', () => {
 
     expect(result.revenue).toBe(30);
     expect(result.cogs).toBe(20);
+    expect(
+      result.netProfitEntries.reduce((sum, entry) => sum + entry.amount, 0),
+    ).toBeCloseTo(result.netProfit, 2);
     expect(result.breakdowns).toContainEqual({
       key: 'revenue-source',
       title: 'Revenue by commodity',
@@ -218,5 +230,43 @@ describe('FinanceBreakdownService — retail', () => {
     });
     expect(result.leaks.map((leak) => leak.key).sort()).toEqual(['outstanding-credit', 'wastage']);
     expect(result.leaks.find((leak) => leak.key === 'outstanding-credit')?.amount).toBe(300);
+  });
+});
+
+describe('FinanceBreakdownService — restaurant', () => {
+  it('includes paid table orders and their ingredient costs in net profit', async () => {
+    const closedAt = new Date('2026-01-10T10:00:00.000Z');
+    const { service } = build('RESTAURANT', {
+      inventoryTransaction: {
+        findMany: jest.fn(async () => [
+          {
+            type: 'SALE',
+            quantityChange: -2,
+            reason: 'Table order T1 closed',
+            createdAt: closedAt,
+            item: { name: 'Chicken', costPrice: 10, sellingPrice: 40 },
+          },
+        ]),
+      },
+      tableOrder: {
+        findMany: jest.fn(async () => [
+          {
+            createdAt: closedAt,
+            closedAt,
+            items: [{ quantity: 1, unitPrice: 100 }],
+          },
+        ]),
+      },
+    });
+
+    const result = await service.getBreakdown(ORG, START, END);
+
+    expect(result.revenue).toBe(100);
+    expect(result.cogs).toBe(20);
+    expect(result.netProfit).toBe(80);
+    expect(
+      result.netProfitEntries.reduce((sum, entry) => sum + entry.amount, 0),
+    ).toBeCloseTo(result.netProfit, 2);
+    expect(result.dailyTrend.reduce((sum, day) => sum + day.revenue, 0)).toBe(100);
   });
 });

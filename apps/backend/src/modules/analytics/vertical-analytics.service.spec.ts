@@ -1,5 +1,6 @@
 import { PrismaService } from '../../infrastructure/prisma.service';
 import { VerticalAnalyticsService } from './vertical-analytics.service';
+import { FinanceBreakdownService } from '../finance/finance-breakdown.service';
 
 const ORG = 'org_a';
 
@@ -20,7 +21,13 @@ function build() {
     tableOrder: { findMany: jest.fn(async () => []), count: jest.fn(async () => 0) },
     creditRecord: { findMany: jest.fn(async () => []) },
   };
-  const service = new VerticalAnalyticsService({ db } as unknown as PrismaService);
+  const financeBreakdown = {
+    getBreakdown: jest.fn(async () => ({ netProfit: 7800 })),
+  };
+  const service = new VerticalAnalyticsService(
+    { db } as unknown as PrismaService,
+    financeBreakdown as unknown as FinanceBreakdownService,
+  );
   return { service, db };
 }
 

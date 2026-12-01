@@ -12,6 +12,7 @@ import { PrismaService } from '../src/infrastructure/prisma.service';
 import { ConfigService } from '@nestjs/config';
 import { AnalyticsService } from '../src/modules/analytics/analytics.service';
 import { VerticalAnalyticsService } from '../src/modules/analytics/vertical-analytics.service';
+import { FinanceBreakdownService } from '../src/modules/finance/finance-breakdown.service';
 import {
   eatMonthBounds,
   effectiveTransactionSaleAmount,
@@ -39,11 +40,16 @@ async function main() {
       process.exit(1);
     }
 
-    const verticalAnalytics = new VerticalAnalyticsService(prisma);
+    const financeBreakdown = new FinanceBreakdownService(prisma);
+    const verticalAnalytics = new VerticalAnalyticsService(
+      prisma,
+      financeBreakdown,
+    );
     const analytics = new AnalyticsService(
       prisma,
       { get: () => undefined } as unknown as ConfigService,
       verticalAnalytics,
+      financeBreakdown,
     );
 
     const rows: Array<{ visual: string; range: string; expected: number; actual: number; pass: boolean }> = [];

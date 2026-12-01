@@ -1,5 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { PrismaService } from '../../infrastructure/prisma.service';
+import { FinanceBreakdownService } from '../finance/finance-breakdown.service';
 import { inventoryDisplayName } from '../inventory/inventory-display-name';
 import {
   buildZeroFilledSeries,
@@ -14,7 +15,10 @@ import {
 
 @Injectable()
 export class VerticalAnalyticsService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly financeBreakdown: FinanceBreakdownService,
+  ) {}
 
   private getEATDayBounds(offsetDays = 0): { start: Date; end: Date } {
     return eatDayBounds(offsetDays);
@@ -197,7 +201,12 @@ export class VerticalAnalyticsService {
       ),
     );
 
-    const profitThisMonth = roundMoney(revenueThisMonth - costThisMonth);
+    const monthlyFinance = await this.financeBreakdown.getBreakdown(
+      organizationId,
+      monthStartUTC,
+      now,
+    );
+    const profitThisMonth = monthlyFinance.netProfit;
 
     const outstandingBalance = roundMoney(
       openInvoices.reduce((sum, inv) => {

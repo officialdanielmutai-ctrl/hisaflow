@@ -44,6 +44,7 @@ export interface FinanceBreakdown {
   maintenanceCosts: number;
   netProfit: number;
   netMarginPct: number | null;
+  netProfitEntries: { timestamp: Date; amount: number }[];
   dailyTrend: DailyFinancialPoint[];
   expensesByCategory: ExpenseCategoryBreakdown[];
   breakdowns: BreakdownGroup[];
@@ -84,7 +85,7 @@ export class FinanceBreakdownService {
     });
     const businessType = org?.businessType ?? 'DUKA';
 
-    const [inventoryTx, manualTx, roomIssues, external] = await Promise.all([
+    const [inventoryTx, manualTx, roomIssues, external, restaurantOrders] = await Promise.all([
       this.prisma.db.inventoryTransaction.findMany({
         where: {
           organizationId,
@@ -104,22 +105,43 @@ export class FinanceBreakdownService {
         include: { room: { select: { name: true } } },
       }),
       this.getExternalRevenue(businessType, organizationId, start, end),
+      businessType === 'RESTAURANT' && this.prisma.db.tableOrder
+        ? this.prisma.db.tableOrder.findMany({
+            where: {
+              organizationId,
+              status: 'PAID',
+              OR: [
+                { closedAt: { gte: start, lte: end } },
+                { closedAt: null, createdAt: { gte: start, lte: end } },
+              ],
+            },
+            include: { items: { select: { quantity: true, unitPrice: true } } },
+          })
+        : Promise.resolve([]),
     ]);
 
     // ── Inventory revenue / cost of goods ────────────────────────────────────
     let inventoryRevenue = 0;
+    let restaurantOrderRevenue = 0;
     let inventoryCogs = 0;
     let wastageCost = 0;
     const commodityMap = new Map<string, { amount: number; qty: number }>();
     const inventoryDaily = new Map<string, DailyFinancialPoint>();
+    const netProfitEntries: FinanceBreakdown['netProfitEntries'] = [];
 
     for (const tx of inventoryTx) {
       const qty = Math.abs(Number(tx.quantityChange));
       const cost = roundMoney(qty * Number(tx.item.costPrice ?? 0));
+      netProfitEntries.push({ timestamp: tx.createdAt, amount: -cost });
       const day = toEatDateKey(tx.createdAt);
       const point =
         inventoryDaily.get(day) ??
         { date: day, revenue: 0, cogs: 0, profit: 0, unitsSold: 0 };
+      const isTableOrderConsumption =
+        businessType === 'RESTAURANT' &&
+        tx.type === 'SALE' &&
+        tx.reason?.startsWith('Table order ') &&
+        tx.reason.endsWith(' closed');
 
       inventoryCogs = roundMoney(inventoryCogs + cost);
       point.cogs = roundMoney(point.cogs + cost);
@@ -127,13 +149,18 @@ export class FinanceBreakdownService {
 
       if (tx.type === 'SALE') {
         const rev = effectiveTransactionSaleAmount(tx);
-        inventoryRevenue = roundMoney(inventoryRevenue + rev);
-        point.revenue = roundMoney(point.revenue + rev);
-        const key = tx.item.name;
-        const row = commodityMap.get(key) ?? { amount: 0, qty: 0 };
-        row.amount = roundMoney(row.amount + rev);
-        row.qty += qty;
-        commodityMap.set(key, row);
+        if (!isTableOrderConsumption) {
+          inventoryRevenue = roundMoney(inventoryRevenue + rev);
+          point.revenue = roundMoney(point.revenue + rev);
+          const key = tx.item.name;
+          const row = commodityMap.get(key) ?? { amount: 0, qty: 0 };
+          row.amount = roundMoney(row.amount + rev);
+          row.qty += qty;
+          commodityMap.set(key, row);
+        }
+        if (!INVOICE_REVENUE_VERTICALS.includes(businessType) && !isTableOrderConsumption) {
+          netProfitEntries.push({ timestamp: tx.createdAt, amount: rev });
+        }
       } else if (tx.type === 'WASTAGE') {
         wastageCost = roundMoney(wastageCost + cost);
       }
@@ -142,11 +169,29 @@ export class FinanceBreakdownService {
       inventoryDaily.set(day, point);
     }
 
+    for (const order of restaurantOrders) {
+      const amount = roundMoney(
+        order.items.reduce(
+          (sum, item) => sum + Number(item.quantity) * Number(item.unitPrice),
+          0,
+        ),
+      );
+      restaurantOrderRevenue = roundMoney(restaurantOrderRevenue + amount);
+      if (amount !== 0) {
+        netProfitEntries.push({
+          timestamp: order.closedAt ?? order.createdAt,
+          amount,
+        });
+      }
+    }
+
     // ── Revenue composition ───────────────────────────────────────────────────
     const usesExternal = INVOICE_REVENUE_VERTICALS.includes(businessType);
     const revenue = usesExternal
       ? external.total
-      : businessType === 'SCHOOL'
+      : businessType === 'RESTAURANT'
+        ? restaurantOrderRevenue
+        : businessType === 'SCHOOL'
         ? inventoryRevenue + external.total
         : inventoryRevenue;
 
@@ -159,12 +204,14 @@ export class FinanceBreakdownService {
       const amount = Number(tx.amount);
       if (tx.type === 'EXPENSE') {
         manualExpenses += amount;
+        netProfitEntries.push({ timestamp: tx.date, amount: -amount });
         const cat = categoryMap.get(tx.category) ?? { total: 0, count: 0 };
         cat.total += amount;
         cat.count += 1;
         categoryMap.set(tx.category, cat);
       } else if (tx.type === 'INCOME') {
         otherIncome += amount;
+        netProfitEntries.push({ timestamp: tx.date, amount });
       }
     }
 
@@ -172,6 +219,10 @@ export class FinanceBreakdownService {
       (sum, issue) => sum + Number(issue.cost ?? 0),
       0,
     );
+    for (const issue of roomIssues) {
+      const amount = Number(issue.cost ?? 0);
+      if (amount > 0) netProfitEntries.push({ timestamp: issue.createdAt, amount: -amount });
+    }
     if (maintenanceCosts > 0) {
       const cat = categoryMap.get('MAINTENANCE') ?? { total: 0, count: 0 };
       cat.total += maintenanceCosts;
@@ -189,6 +240,9 @@ export class FinanceBreakdownService {
     const grossProfit = revenue - inventoryCogs;
     const netProfit = grossProfit + otherIncome - operatingExpenses;
     const totalIncome = revenue + otherIncome;
+    for (const payment of external.daily) {
+      netProfitEntries.push({ timestamp: payment.date, amount: payment.amount });
+    }
 
     // ── Daily trend (revenue + cogs) ─────────────────────────────────────────
     const dailyMap = new Map<string, DailyFinancialPoint>();
@@ -209,6 +263,19 @@ export class FinanceBreakdownService {
       const point =
         dailyMap.get(day) ?? { date: day, revenue: 0, cogs: 0, profit: 0, unitsSold: 0 };
       point.revenue = roundMoney(point.revenue + payment.amount);
+      point.profit = roundMoney(point.revenue - point.cogs);
+      dailyMap.set(day, point);
+    }
+    for (const order of restaurantOrders) {
+      const date = order.closedAt ?? order.createdAt;
+      const day = toEatDateKey(date);
+      const point =
+        dailyMap.get(day) ?? { date: day, revenue: 0, cogs: 0, profit: 0, unitsSold: 0 };
+      const amount = order.items.reduce(
+        (sum, item) => sum + Number(item.quantity) * Number(item.unitPrice),
+        0,
+      );
+      point.revenue = roundMoney(point.revenue + amount);
       point.profit = roundMoney(point.revenue - point.cogs);
       dailyMap.set(day, point);
     }
@@ -244,6 +311,20 @@ export class FinanceBreakdownService {
       }
     } else if (businessType === 'SCHOOL' && external.byGroup.length > 0) {
       breakdowns.push({ key: 'revenue-source', title: 'Fees collected by class', rows: external.byGroup });
+    } else if (businessType === 'RESTAURANT' && restaurantOrders.length > 0) {
+      breakdowns.push({
+        key: 'revenue-source',
+        title: 'Revenue by source',
+        rows: [
+          {
+            key: 'table-orders',
+            label: 'Table orders',
+            amount: restaurantOrderRevenue,
+            count: restaurantOrders.length,
+          },
+          ...commodityRows,
+        ],
+      });
     } else if (commodityRows.length > 0) {
       breakdowns.push({
         key: 'revenue-source',
@@ -303,6 +384,7 @@ export class FinanceBreakdownService {
       maintenanceCosts,
       netProfit,
       netMarginPct: totalIncome > 0 ? Math.round((netProfit / totalIncome) * 1000) / 10 : null,
+      netProfitEntries,
       dailyTrend,
       expensesByCategory,
       breakdowns: breakdowns.filter((group) => group.rows.length > 0),

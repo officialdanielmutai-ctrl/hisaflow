@@ -2,6 +2,7 @@ import { ConfigService } from '@nestjs/config';
 import { PrismaService } from '../../infrastructure/prisma.service';
 import { AnalyticsService } from './analytics.service';
 import { VerticalAnalyticsService } from './vertical-analytics.service';
+import { FinanceBreakdownService } from '../finance/finance-breakdown.service';
 import { IspController } from '../isp/isp.controller';
 import {
   buildZeroFilledSeries,
@@ -14,6 +15,16 @@ import {
 describe('Data Integrity Reconciliation Suite (Phase B & F)', () => {
   const ORG_A = 'org_integrity_a';
   const ORG_Z = 'org_zero_z';
+  const financeBreakdown = (entries: { timestamp: Date; amount: number }[] = []) =>
+    ({
+      getBreakdown: jest.fn(async (organizationId: string) => {
+        const netProfitEntries = organizationId === ORG_Z ? [] : entries;
+        return {
+          netProfitEntries,
+          netProfit: netProfitEntries.reduce((sum, entry) => sum + entry.amount, 0),
+        };
+      }),
+    }) as unknown as FinanceBreakdownService;
 
   describe('Time Bucketing & EAT (Africa/Nairobi) Boundaries (H4)', () => {
     it('places 23:59 EAT and 00:01 EAT (22:00 UTC) on distinct Nairobi calendar days', () => {
@@ -70,7 +81,11 @@ describe('Data Integrity Reconciliation Suite (Phase B & F)', () => {
       const service = new AnalyticsService(
         { db } as unknown as PrismaService,
         { get: jest.fn() } as unknown as ConfigService,
-        new VerticalAnalyticsService({ db } as unknown as PrismaService),
+        new VerticalAnalyticsService(
+          { db } as unknown as PrismaService,
+          financeBreakdown(),
+        ),
+        financeBreakdown(),
       );
 
       const summary = await service.getDashboardSummary(ORG_Z, { preset: '7d' });
@@ -128,16 +143,22 @@ describe('Data Integrity Reconciliation Suite (Phase B & F)', () => {
         alert: { findMany: jest.fn(async () => []) },
         organization: { findUnique: jest.fn(async () => ({ businessType: 'DUKA' })) },
       };
+      const finance = financeBreakdown([{ timestamp: now, amount: 300 }]);
+      const vertical = new VerticalAnalyticsService(
+        { db } as unknown as PrismaService,
+        finance,
+      );
       const service = new AnalyticsService(
         { db } as unknown as PrismaService,
         { get: jest.fn() } as unknown as ConfigService,
-        new VerticalAnalyticsService({ db } as unknown as PrismaService),
+        vertical,
+        finance,
       );
 
       const summary = await service.getDashboardSummary(ORG_A, { preset: '7d' });
       expect(summary.selectedPeriod.salesTotal).toBe(800);
       expect(summary.selectedPeriod.expensesTotal).toBe(200);
-      expect(summary.selectedPeriod.profitTotal).toBe(600);
+      expect(summary.selectedPeriod.profitTotal).toBe(300);
       const bucketSalesSum = summary.selectedPeriod.dailyPerformance.reduce((s, d) => s + d.sales, 0);
       expect(bucketSalesSum).toBe(summary.selectedPeriod.salesTotal);
 
@@ -162,7 +183,10 @@ describe('Data Integrity Reconciliation Suite (Phase B & F)', () => {
         inventoryItem: { findMany: jest.fn(async () => []), findUnique: jest.fn(async () => null) },
         alert: { findMany: jest.fn(async () => []) },
       };
-      const vertical = new VerticalAnalyticsService({ db } as unknown as PrismaService);
+      const vertical = new VerticalAnalyticsService(
+        { db } as unknown as PrismaService,
+        financeBreakdown(),
+      );
 
       const result = await vertical.getWholesaleDashboard(ORG_A);
       // 1000+2000+3000+4000+5000+6000+7000 = 28000
@@ -228,7 +252,10 @@ describe('Data Integrity Reconciliation Suite (Phase B & F)', () => {
         inventoryItem: { findUnique: jest.fn(async () => null) },
         alert: { findMany: jest.fn(async () => []) },
       };
-      const vertical = new VerticalAnalyticsService({ db } as unknown as PrismaService);
+      const vertical = new VerticalAnalyticsService(
+        { db } as unknown as PrismaService,
+        financeBreakdown(),
+      );
 
       const res = await vertical.getRestaurantDashboard(ORG_A);
       // 1700 (paid TableOrder) + 900 (composite counter sale) = 2600
@@ -258,7 +285,10 @@ describe('Data Integrity Reconciliation Suite (Phase B & F)', () => {
         inventoryTransaction: { findMany: jest.fn(async () => []) },
         inventoryItem: { findMany: jest.fn(async () => []) },
       };
-      const vertical = new VerticalAnalyticsService({ db } as unknown as PrismaService);
+      const vertical = new VerticalAnalyticsService(
+        { db } as unknown as PrismaService,
+        financeBreakdown(),
+      );
 
       const res = await vertical.getGuestHouseDashboard(ORG_A);
       expect(res.totalRooms).toBe(2);

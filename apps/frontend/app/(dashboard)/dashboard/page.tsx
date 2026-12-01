@@ -434,7 +434,7 @@ function RetailDashboard() {
             tab1Label="Sales Volume"
             tab2Label="Expenses"
             headlineValue={`KES ${formatKpiNumber(data.kpis.todaySales).display}`}
-            headlineSubtitle={`Net profit estimate: KES ${formatKpiNumber(data.kpis.profitEstimate).display} · ${data.kpis.salesTrendLabel} vs yesterday`}
+            headlineSubtitle={`Net profit estimate: KES ${formatKpiNumber(data.kpis.profitEstimate).display} · ${data.kpis.profitTrendLabel} vs yesterday`}
             tab1Bars={tab1Bars}
             tab2Bars={tab2Bars}
             className="h-full"
