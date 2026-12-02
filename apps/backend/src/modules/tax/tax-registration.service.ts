@@ -1,5 +1,6 @@
 import { BadRequestException, Injectable } from '@nestjs/common';
 import {
+  EtimsMode,
   EtimsEnvironment,
   EtimsIntegrationType,
   EtimsRegistrationStatus,
@@ -17,6 +18,12 @@ export type TaxRegistrationStatus = EtimsRegistrationStatus | 'NOT_REGISTERED';
 export interface TaxRegistrationView {
   registered: boolean;
   kraPin: string | null;
+  vatRegistered: boolean;
+  turnoverTaxRegistered: boolean;
+  etimsMode: EtimsMode;
+  branchId: string;
+  pricesIncludeTax: boolean;
+  defaultTaxCategoryId: string | null;
   integrationType: EtimsIntegrationType | null;
   status: TaxRegistrationStatus;
   environment: EtimsEnvironment | null;
@@ -85,6 +92,12 @@ export class TaxRegistrationService {
         data: {
           organizationId,
           kraPin: dto.kraPin,
+          vatRegistered: dto.vatRegistered ?? false,
+          turnoverTaxRegistered: dto.turnoverTaxRegistered ?? false,
+          etimsMode: dto.etimsMode ?? EtimsMode.NONE,
+          branchId: dto.branchId ?? '00',
+          pricesIncludeTax: dto.pricesIncludeTax ?? true,
+          defaultTaxCategoryId: dto.defaultTaxCategoryId,
           integrationType:
             dto.integrationType ?? EtimsIntegrationType.VSCU,
           status: EtimsRegistrationStatus.PIN_CAPTURED,
@@ -104,6 +117,16 @@ export class TaxRegistrationService {
       where: { organizationId },
       data: {
         kraPin: dto.kraPin,
+        vatRegistered: dto.vatRegistered ?? existing.vatRegistered,
+        turnoverTaxRegistered:
+          dto.turnoverTaxRegistered ?? existing.turnoverTaxRegistered,
+        etimsMode: dto.etimsMode ?? existing.etimsMode,
+        branchId: dto.branchId ?? existing.branchId,
+        pricesIncludeTax: dto.pricesIncludeTax ?? existing.pricesIncludeTax,
+        defaultTaxCategoryId:
+          dto.defaultTaxCategoryId !== undefined
+            ? dto.defaultTaxCategoryId
+            : existing.defaultTaxCategoryId,
         integrationType: dto.integrationType ?? existing.integrationType,
         status,
       },
@@ -234,6 +257,12 @@ export class TaxRegistrationService {
       return {
         registered: false,
         kraPin: null,
+        vatRegistered: false,
+        turnoverTaxRegistered: false,
+        etimsMode: EtimsMode.NONE,
+        branchId: '00',
+        pricesIncludeTax: true,
+        defaultTaxCategoryId: null,
         integrationType: null,
         status: 'NOT_REGISTERED',
         environment: null,
@@ -251,6 +280,12 @@ export class TaxRegistrationService {
     return {
       registered: true,
       kraPin: registration.kraPin,
+      vatRegistered: registration.vatRegistered,
+      turnoverTaxRegistered: registration.turnoverTaxRegistered,
+      etimsMode: registration.etimsMode,
+      branchId: registration.branchId,
+      pricesIncludeTax: registration.pricesIncludeTax,
+      defaultTaxCategoryId: registration.defaultTaxCategoryId,
       integrationType: registration.integrationType,
       status: registration.status,
       environment: registration.environment,

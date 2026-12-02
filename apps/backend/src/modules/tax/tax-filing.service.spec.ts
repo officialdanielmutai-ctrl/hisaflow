@@ -85,6 +85,17 @@ describe('TaxFilingService (Phase C)', () => {
     expect(queueUpsert).not.toHaveBeenCalled();
   });
 
+  it('records a zero-tax invoice when it is a zero-rated VAT supply', async () => {
+    const { service, client, recordUpsert, queueUpsert } = build({
+      taxTotal: '0',
+    });
+
+    await service.ensureRecord(client, 'inv_1', { recordZeroTax: true });
+
+    expect(recordUpsert).toHaveBeenCalledTimes(1);
+    expect(queueUpsert).toHaveBeenCalledTimes(1);
+  });
+
   it('does not re-queue an already-synced record', async () => {
     const { service, client, queueUpsert } = build({
       taxTotal: '160',

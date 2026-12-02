@@ -3,7 +3,9 @@ export type AdminRole =
   | 'SUPPORT_ADMIN'
   | 'BILLING_ADMIN'
   | 'MARKETING_ADMIN'
-  | 'OPERATIONS_ADMIN';
+  | 'OPERATIONS_ADMIN'
+  | 'TAX_EDITOR'
+  | 'TAX_VERIFIER';
 
 export interface AdminUser {
   id: string;

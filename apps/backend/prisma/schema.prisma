@@ -1280,6 +1280,8 @@ enum AdminRole {
   BILLING_ADMIN
   MARKETING_ADMIN
   OPERATIONS_ADMIN
+  TAX_EDITOR
+  TAX_VERIFIER
 }
 
 model AdminUser {
@@ -1545,7 +1547,17 @@ enum EtimsEnvironment {
   PRODUCTION
 }
 
-/// Per-organization KRA eTIMS registration (tax-system doc Section 4).
+/// How the organization connects/submits to KRA eTIMS.
+/// `VSCU_INTEGRATED` uses the local VSCU bridge + `TaxSyncQueue`.
+/// `LITE` generates copy-friendly eTIMS Lite exports (`*222*5#` / eCitizen) and tracks manual KRA invoice numbers.
+enum EtimsMode {
+  NONE
+  LITE
+  VSCU_INTEGRATED
+}
+
+/// Per-organization KRA eTIMS registration & tax profile (tax-system doc Section 4,
+/// extended with separate `vatRegistered` and `turnoverTaxRegistered` flags).
 /// Registration is a KRA-side process HisaFlow cannot complete on the org's
 /// behalf (Commitment Form + KRA approval) — this row tracks it honestly.
 /// `kraPin` is the taxpayer's own PIN, so it is org-scoped data, not a secret.
@@ -1553,6 +1565,12 @@ model TaxRegistration {
   id                           String                  @id @default(cuid())
   organizationId               String                  @unique @map("organization_id")
   kraPin                       String                  @map("kra_pin")
+  vatRegistered                Boolean                 @default(false) @map("vat_registered")
+  turnoverTaxRegistered        Boolean                 @default(false) @map("turnover_tax_registered")
+  etimsMode                    EtimsMode               @default(NONE) @map("etims_mode")
+  branchId                     String                  @default("00") @map("branch_id")
+  pricesIncludeTax             Boolean                 @default(true) @map("prices_include_tax")
+  defaultTaxCategoryId         String?                 @map("default_tax_category_id")
   integrationType              EtimsIntegrationType    @default(VSCU) @map("integration_type")
   status                       EtimsRegistrationStatus @default(PIN_CAPTURED)
   environment                  EtimsEnvironment        @default(SANDBOX)
@@ -1566,10 +1584,126 @@ model TaxRegistration {
   createdAt                    DateTime                @default(now()) @map("created_at")
   updatedAt                    DateTime                @updatedAt @map("updated_at")
 
-  organization Organization @relation(fields: [organizationId], references: [id])
+  organization       Organization @relation(fields: [organizationId], references: [id])
+  defaultTaxCategory TaxCategory? @relation(fields: [defaultTaxCategoryId], references: [id])
 
   @@index([status])
   @@map("tax_registrations")
+}
+
+// ── Tax Catalogue & Rules (Tax Features, Phase A) ────────────────
+
+enum TaxCategoryKind {
+  STANDARD
+  ZERO_RATED
+  EXEMPT
+  NON_VAT
+  LEVY
+  EXCISE
+  TOT
+  OTHER
+}
+
+enum TaxCatalogStatus {
+  DRAFT
+  VERIFIED
+  RETIRED
+}
+
+/// Source-cited, effective-dated tax category. Never edited in place once
+/// verified; rate changes create a new effective-dated row.
+model TaxCategory {
+  id             String           @id @default(cuid())
+  code           String
+  name           String
+  kind           TaxCategoryKind
+  rate           Decimal          @db.Decimal(7, 4)
+  legalReference String           @map("legal_reference")
+  sourceUrl      String           @map("source_url")
+  effectiveFrom  DateTime         @map("effective_from")
+  effectiveTo    DateTime?        @map("effective_to")
+  status         TaxCatalogStatus @default(DRAFT)
+  createdById    String?          @map("created_by_id")
+  createdByName  String?          @map("created_by_name")
+  verifiedById   String?          @map("verified_by_id")
+  verifiedByName String?          @map("verified_by_name")
+  verifiedAt     DateTime?        @map("verified_at")
+  retiredById    String?          @map("retired_by_id")
+  retiredAt      DateTime?        @map("retired_at")
+  notes          String?          @db.Text
+  createdAt      DateTime         @default(now()) @map("created_at")
+  updatedAt      DateTime         @updatedAt @map("updated_at")
+
+  etimsMappings  EtimsTaxTypeMap[]
+  rules          TaxRule[]
+  defaultForOrgs TaxRegistration[]
+
+  @@index([code, status])
+  @@index([kind, status])
+  @@index([effectiveFrom, effectiveTo])
+  @@map("tax_categories")
+}
+
+/// Maps a TaxCategory to KRA eTIMS taxType codes (A–E per OSCU/VSCU Spec v2.0 Section 4.1).
+model EtimsTaxTypeMap {
+  id              String   @id @default(cuid())
+  taxCategoryId   String   @map("tax_category_id")
+  etimsCode       String   @map("etims_code")
+  description     String
+  sourceReference String   @map("source_reference")
+  sourceUrl       String   @map("source_url")
+  createdAt       DateTime @default(now()) @map("created_at")
+  updatedAt       DateTime @updatedAt @map("updated_at")
+
+  taxCategory TaxCategory @relation(fields: [taxCategoryId], references: [id], onDelete: Cascade)
+
+  @@unique([taxCategoryId, etimsCode])
+  @@index([etimsCode])
+  @@map("etims_tax_type_maps")
+}
+
+/// KRA Item Classification (UNSPSC-based) codes for eTIMS item registration.
+model ItemClassification {
+  id          String   @id @default(cuid())
+  code        String   @unique
+  name        String
+  description String?  @db.Text
+  parentCode  String?  @map("parent_code")
+  source      String?
+  createdAt   DateTime @default(now()) @map("created_at")
+  updatedAt   DateTime @updatedAt @map("updated_at")
+
+  @@index([name])
+  @@map("item_classifications")
+}
+
+/// Rule rows mapping (vertical, item category, keyword) -> TaxCategory.
+model TaxRule {
+  id             String           @id @default(cuid())
+  taxCategoryId  String           @map("tax_category_id")
+  scopeVertical  String?          @map("scope_vertical")
+  scopeCategory  String?          @map("scope_category")
+  keyword        String?
+  precedence     Int              @default(100)
+  effectiveFrom  DateTime         @map("effective_from")
+  effectiveTo    DateTime?        @map("effective_to")
+  status         TaxCatalogStatus @default(DRAFT)
+  legalReference String?          @map("legal_reference")
+  sourceUrl      String?          @map("source_url")
+  createdById    String?          @map("created_by_id")
+  createdByName  String?          @map("created_by_name")
+  verifiedById   String?          @map("verified_by_id")
+  verifiedByName String?          @map("verified_by_name")
+  verifiedAt     DateTime?        @map("verified_at")
+  notes          String?          @db.Text
+  createdAt      DateTime         @default(now()) @map("created_at")
+  updatedAt      DateTime         @updatedAt @map("updated_at")
+
+  taxCategory TaxCategory @relation(fields: [taxCategoryId], references: [id])
+
+  @@index([status, scopeVertical])
+  @@index([taxCategoryId])
+  @@map("tax_rules")
 }
 
 // ── Tax / KRA eTIMS: VSCU signing & offline queue (Phase C) ──────

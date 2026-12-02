@@ -11,6 +11,7 @@ export type TaxDbClient = Pick<
   | 'invoice'
   | 'invoiceLineItem'
   | 'taxRegistration'
+  | 'taxCategory'
   | 'taxInvoiceRecord'
   | 'taxSyncQueue'
 >;

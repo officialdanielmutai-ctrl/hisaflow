@@ -1,6 +1,6 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { PrismaService } from '../../../infrastructure/prisma.service';
-import { AdminAuditLog } from '@prisma/client';
+import { AdminAuditLog, Prisma } from '@prisma/client';
 import * as crypto from 'crypto';
 
 export interface WriteAuditLogDto {
@@ -37,9 +37,13 @@ export class AdminAuditService {
    * Synchronously records an immutable administrative action to AdminAuditLog.
    * Invariant: Must be called before returning success on any state-changing admin action.
    */
-  async write(dto: WriteAuditLogDto): Promise<AdminAuditLog> {
+  async write(
+    dto: WriteAuditLogDto,
+    transaction?: Prisma.TransactionClient,
+  ): Promise<AdminAuditLog> {
     try {
-      const log = await this.prisma.db.adminAuditLog.create({
+      const client = transaction ?? this.prisma.db;
+      const log = await client.adminAuditLog.create({
         data: {
           adminId: dto.adminId,
           actionType: dto.actionType,

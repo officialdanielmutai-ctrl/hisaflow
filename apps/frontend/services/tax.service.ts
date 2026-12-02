@@ -1,6 +1,7 @@
 import { apiGet, apiPost, apiPut } from '@/lib/api-client';
 
 export type EtimsIntegrationType = 'VSCU' | 'OSCU';
+export type EtimsMode = 'NONE' | 'LITE' | 'VSCU_INTEGRATED';
 export type EtimsEnvironment = 'SANDBOX' | 'PRODUCTION';
 export type TaxRegistrationStatus =
   | 'NOT_REGISTERED'
@@ -15,6 +16,12 @@ export type TaxRegistrationStatus =
 export interface TaxRegistrationView {
   registered: boolean;
   kraPin: string | null;
+  vatRegistered: boolean;
+  turnoverTaxRegistered: boolean;
+  etimsMode: EtimsMode;
+  branchId: string;
+  pricesIncludeTax: boolean;
+  defaultTaxCategoryId: string | null;
   integrationType: EtimsIntegrationType | null;
   status: TaxRegistrationStatus;
   environment: EtimsEnvironment | null;
@@ -42,7 +49,12 @@ export function getTaxRegistration(
 export function saveTaxRegistration(
   token: string,
   organizationId: string,
-  input: { kraPin: string; integrationType?: EtimsIntegrationType },
+  input: {
+    kraPin: string;
+    integrationType?: EtimsIntegrationType;
+    vatRegistered?: boolean;
+    turnoverTaxRegistered?: boolean;
+  },
 ): Promise<TaxRegistrationView> {
   return apiPut<TaxRegistrationView>(
     '/tax/registration',

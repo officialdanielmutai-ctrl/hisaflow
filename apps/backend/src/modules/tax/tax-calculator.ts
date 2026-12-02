@@ -1,12 +1,5 @@
 import { Prisma } from '@prisma/client';
 
-/**
- * Kenya's standard VAT rate. Per tax-system doc Section 7 item 3, Phase B
- * builds standard VAT as the baseline only — Turnover Tax / simplified regimes
- * are explicitly deferred, so there is deliberately no regime branching here.
- */
-export const KENYA_STANDARD_VAT_RATE = 0.16;
-
 /** Anything Prisma may hand back for a Decimal column, or a plain literal. */
 export type DecimalInput =
   | Prisma.Decimal
@@ -46,9 +39,12 @@ export interface InclusiveTaxBreakdown {
  */
 export function calculateInclusiveTax(
   grossAmount: DecimalInput,
-  rate: DecimalInput = KENYA_STANDARD_VAT_RATE,
+  rate: DecimalInput,
 ): InclusiveTaxBreakdown {
-  const gross = toDecimal(grossAmount).toDecimalPlaces(2);
+  const gross = toDecimal(grossAmount).toDecimalPlaces(
+    2,
+    Prisma.Decimal.ROUND_HALF_UP,
+  );
   const taxRate = toDecimal(rate);
 
   if (taxRate.isZero()) {
@@ -60,7 +56,9 @@ export function calculateInclusiveTax(
     };
   }
 
-  const netAmount = gross.div(taxRate.plus(1)).toDecimalPlaces(2);
+  const netAmount = gross
+    .div(taxRate.plus(1))
+    .toDecimalPlaces(2, Prisma.Decimal.ROUND_HALF_UP);
   const taxAmount = gross.minus(netAmount);
 
   return { grossAmount: gross, netAmount, taxAmount, taxRate };

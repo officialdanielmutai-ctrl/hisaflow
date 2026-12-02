@@ -1,4 +1,4 @@
-import { Injectable } from '@nestjs/common';
+import { BadRequestException, Injectable } from '@nestjs/common';
 import {
   Invoice,
   InvoiceLineItem,
@@ -8,7 +8,6 @@ import { TaxDbClient } from './tax-client';
 import { TaxFilingService } from './tax-filing.service';
 import {
   calculateInclusiveTax,
-  KENYA_STANDARD_VAT_RATE,
   toDecimal,
 } from './tax-calculator';
 
@@ -29,7 +28,8 @@ export type InvoiceTaxClient = TaxDbClient;
  *  2. `invoice-tax-enforcement.spec.ts` fails the suite if a raw
  *     `invoice.create` / `invoiceLineItem.create` reappears anywhere else.
  *
- * Calculation is standard VAT only (Section 7 item 3); no regime branching.
+ * The organization's verified, effective default category supplies the rate.
+ * VAT invoices fail closed if that category is missing or unusable.
  */
 @Injectable()
 export class InvoiceTaxService {
@@ -46,23 +46,28 @@ export class InvoiceTaxService {
       include?: Prisma.InvoiceInclude;
     },
   ): Promise<Invoice> {
-    const rate = await this.resolveRate(client, args.data.organizationId);
+    const treatment = await this.resolveVatTreatment(
+      client,
+      args.data.organizationId,
+    );
     const base = toDecimal(args.data.roomTotal)
       .plus(toDecimal(args.data.consumptionTotal))
       .plus(toDecimal(args.data.adjustmentsTotal));
-    const taxTotal = rate.isZero()
+    const taxTotal = treatment.rate.isZero()
       ? new Prisma.Decimal(0)
-      : calculateInclusiveTax(base, rate).taxAmount;
+      : calculateInclusiveTax(base, treatment.rate).taxAmount;
 
     const invoice = await client.invoice.create({
       data: { ...args.data, taxTotal },
       include: args.include,
     });
 
-    // Phase C: a tax-registered org's invoice is recorded for eTIMS filing at
-    // the same choke point, so it cannot skip the offline queue.
-    if (!rate.isZero()) {
-      await this.taxFiling.ensureRecord(client, invoice.id);
+    // Zero-rated VAT invoices still need a filing record; zero tax is not the
+    // same as a non-VAT sale.
+    if (treatment.vatRegistered) {
+      await this.taxFiling.ensureRecord(client, invoice.id, {
+        recordZeroTax: true,
+      });
     }
 
     return invoice;
@@ -87,10 +92,13 @@ export class InvoiceTaxService {
       },
     });
 
-    const rate = await this.resolveRate(client, invoice.organizationId);
+    const treatment = await this.resolveVatTreatment(
+      client,
+      invoice.organizationId,
+    );
     const { netAmount, taxAmount, taxRate } = calculateInclusiveTax(
       data.total,
-      rate,
+      treatment.rate,
     );
 
     const lineItem = await client.invoiceLineItem.create({
@@ -108,13 +116,15 @@ export class InvoiceTaxService {
           client,
           data.invoiceId,
           nonItemisedBase,
-          rate,
+          treatment.rate,
         ),
       },
     });
 
-    if (!rate.isZero()) {
-      await this.taxFiling.ensureRecord(client, data.invoiceId);
+    if (treatment.vatRegistered) {
+      await this.taxFiling.ensureRecord(client, data.invoiceId, {
+        recordZeroTax: true,
+      });
     }
 
     return lineItem;
@@ -133,36 +143,82 @@ export class InvoiceTaxService {
         consumptionTotal: true,
       },
     });
-    const rate = await this.resolveRate(client, invoice.organizationId);
+    const treatment = await this.resolveVatTreatment(
+      client,
+      invoice.organizationId,
+    );
     const nonItemisedBase = toDecimal(invoice.roomTotal).plus(
       toDecimal(invoice.consumptionTotal),
     );
-    return this.taxTotalFor(client, invoiceId, nonItemisedBase, rate);
+    return this.taxTotalFor(
+      client,
+      invoiceId,
+      nonItemisedBase,
+      treatment.rate,
+    );
   }
 
-  /** Is there a KRA eTIMS registration for this org? */
-  async isTaxRegistered(
+  /** Is this organization registered for VAT? */
+  async isVatRegistered(
     client: InvoiceTaxClient,
     organizationId: string,
   ): Promise<boolean> {
     const registration = await client.taxRegistration.findUnique({
       where: { organizationId },
-      select: { id: true },
+      select: { vatRegistered: true },
     });
-    return Boolean(registration);
+    return registration?.vatRegistered ?? false;
   }
 
   // ── Internals ────────────────────────────────────────────────────────────
 
-  /** Standard VAT for a registered org, otherwise zero. */
-  private async resolveRate(
+  /** Resolve the organization's current verified VAT category, if registered. */
+  private async resolveVatTreatment(
     client: InvoiceTaxClient,
     organizationId: string,
-  ): Promise<Prisma.Decimal> {
-    const registered = await this.isTaxRegistered(client, organizationId);
-    return registered
-      ? new Prisma.Decimal(KENYA_STANDARD_VAT_RATE)
-      : new Prisma.Decimal(0);
+  ): Promise<{ vatRegistered: boolean; rate: Prisma.Decimal }> {
+    const registration = await client.taxRegistration.findUnique({
+      where: { organizationId },
+      select: { vatRegistered: true, defaultTaxCategoryId: true },
+    });
+    if (!registration?.vatRegistered) {
+      return { vatRegistered: false, rate: new Prisma.Decimal(0) };
+    }
+
+    if (!registration.defaultTaxCategoryId) {
+      throw new BadRequestException(
+        'Select a tax category for this VAT-registered organization before creating an invoice',
+      );
+    }
+
+    const category = await client.taxCategory.findUnique({
+      where: { id: registration.defaultTaxCategoryId },
+      select: {
+        rate: true,
+        kind: true,
+        status: true,
+        effectiveFrom: true,
+        effectiveTo: true,
+      },
+    });
+    const now = new Date();
+    if (
+      !category ||
+      category.status !== 'VERIFIED' ||
+      category.effectiveFrom > now ||
+      (category.effectiveTo !== null && category.effectiveTo <= now)
+    ) {
+      throw new BadRequestException(
+        'The organization tax category is not currently verified and effective; review its tax catalogue selection',
+      );
+    }
+    if (!['STANDARD', 'ZERO_RATED', 'EXEMPT'].includes(category.kind)) {
+      throw new BadRequestException(
+        'The organization default category must be a VAT category (standard, zero-rated, or exempt)',
+      );
+    }
+
+    return { vatRegistered: true, rate: toDecimal(category.rate) };
   }
 
   /**

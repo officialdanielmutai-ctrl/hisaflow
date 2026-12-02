@@ -34,7 +34,7 @@ function build(seed: Seed) {
       invoice: { create: invoiceCreate },
       taxRegistration: {
         findUnique: jest.fn(async () =>
-          seed.registered ? { id: 'tr_1' } : null,
+          seed.registered ? { id: 'tr_1', vatRegistered: true } : null,
         ),
       },
     },

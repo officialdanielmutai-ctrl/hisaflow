@@ -78,6 +78,8 @@ export default function TaxSettingsPage() {
   );
 
   const [kraPin, setKraPin] = useState('');
+  const [vatRegistered, setVatRegistered] = useState(false);
+  const [turnoverTaxRegistered, setTurnoverTaxRegistered] = useState(false);
   const [integrationType, setIntegrationType] =
     useState<EtimsIntegrationType>('VSCU');
   const [commitmentAck, setCommitmentAck] = useState(false);
@@ -90,10 +92,17 @@ export default function TaxSettingsPage() {
 
   useEffect(() => {
     if (registration?.kraPin) setKraPin(registration.kraPin);
+    setVatRegistered(registration?.vatRegistered ?? false);
+    setTurnoverTaxRegistered(registration?.turnoverTaxRegistered ?? false);
     if (registration?.integrationType) {
       setIntegrationType(registration.integrationType);
     }
-  }, [registration?.kraPin, registration?.integrationType]);
+  }, [
+    registration?.kraPin,
+    registration?.vatRegistered,
+    registration?.turnoverTaxRegistered,
+    registration?.integrationType,
+  ]);
 
   const run = async (key: string, fn: () => Promise<void>) => {
     setBusy(key);
@@ -115,8 +124,10 @@ export default function TaxSettingsPage() {
       await saveTaxRegistration(token, organizationId as string, {
         kraPin: kraPin.trim().toUpperCase(),
         integrationType,
+        vatRegistered,
+        turnoverTaxRegistered,
       });
-      setNotice('KRA PIN saved.');
+      setNotice('Tax profile saved.');
       await mutate();
     });
 
@@ -293,6 +304,8 @@ export default function TaxSettingsPage() {
 
             {!isOwner ? (
               <p className="mt-4 rounded-xl bg-[var(--color-bg-base)] p-3 text-sm text-[var(--color-text-secondary)]">
+                Tax registration: {registration?.vatRegistered ? 'VAT registered' : 'not VAT registered'};{' '}
+                {registration?.turnoverTaxRegistered ? 'TOT registered' : 'not TOT registered'}.{' '}
                 {registration?.kraPin
                   ? `PIN on file: ${registration.kraPin}`
                   : 'No KRA PIN has been saved yet.'}{' '}
@@ -300,6 +313,54 @@ export default function TaxSettingsPage() {
               </p>
             ) : (
               <div className="mt-4 space-y-4">
+                <fieldset className="space-y-3 rounded-xl border border-[var(--color-border)] p-4">
+                  <legend className="px-1 text-sm font-semibold">
+                    Tax registrations
+                  </legend>
+                  <label className="flex items-start gap-2 text-sm">
+                    <input
+                      type="checkbox"
+                      checked={vatRegistered}
+                      onChange={(e) => setVatRegistered(e.target.checked)}
+                      className="mt-1"
+                    />
+                    <span>
+                      <span className="font-medium">VAT registered</span>
+                      <span className="mt-0.5 block text-xs text-[var(--color-text-secondary)]">
+                        VAT and TOT are independent and may both be selected.
+                        VAT invoices require an assigned, verified tax category.
+                      </span>
+                    </span>
+                  </label>
+                  <label className="flex items-start gap-2 text-sm">
+                    <input
+                      type="checkbox"
+                      checked={turnoverTaxRegistered}
+                      onChange={(e) => setTurnoverTaxRegistered(e.target.checked)}
+                      className="mt-1"
+                    />
+                    <span>
+                      <span className="font-medium">Turnover Tax (TOT) registered</span>
+                      <span className="mt-0.5 block text-xs text-[var(--color-text-secondary)]">
+                        This records your registration only. HisaFlow does not
+                        yet calculate the monthly TOT estimate or file returns.
+                      </span>
+                    </span>
+                  </label>
+                  {vatRegistered && !registration?.defaultTaxCategoryId && (
+                    <p className="rounded-lg bg-[var(--color-status-warning)]/10 p-3 text-xs text-[var(--color-text-primary)]">
+                      No default VAT category is assigned. VAT invoice creation
+                      will be blocked until a verified, effective catalogue
+                      category is configured.
+                    </p>
+                  )}
+                  {!vatRegistered && !turnoverTaxRegistered && (
+                    <p className="text-xs text-[var(--color-text-secondary)]">
+                      Neither selected means this profile is treated as
+                      non-VAT. HisaFlow will not add VAT.
+                    </p>
+                  )}
+                </fieldset>
                 <div className="grid gap-3 sm:grid-cols-2">
                   <label className="text-sm">
                     <span className="text-xs font-medium text-[var(--color-text-muted)]">
@@ -335,7 +396,7 @@ export default function TaxSettingsPage() {
                   className="inline-flex h-11 items-center justify-center gap-2 rounded-xl bg-[var(--color-accent)] px-5 text-sm font-semibold text-white disabled:opacity-50"
                 >
                   {busy === 'save' ? <Loader2 className="h-4 w-4 animate-spin" /> : null}
-                  Save KRA PIN
+                  Save tax profile
                 </button>
               </div>
             )}

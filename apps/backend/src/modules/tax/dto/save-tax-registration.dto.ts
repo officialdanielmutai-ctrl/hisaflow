@@ -1,5 +1,11 @@
-import { IsEnum, IsOptional, IsString, Matches } from 'class-validator';
-import { EtimsIntegrationType } from '@prisma/client';
+import {
+  IsBoolean,
+  IsEnum,
+  IsOptional,
+  IsString,
+  Matches,
+} from 'class-validator';
+import { EtimsIntegrationType, EtimsMode } from '@prisma/client';
 
 /**
  * KRA PIN format: one letter, nine digits, one letter (e.g. P051234567X).
@@ -18,4 +24,28 @@ export class SaveTaxRegistrationDto {
   @IsOptional()
   @IsEnum(EtimsIntegrationType)
   integrationType?: EtimsIntegrationType;
+
+  @IsOptional()
+  @IsBoolean()
+  vatRegistered?: boolean;
+
+  @IsOptional()
+  @IsBoolean()
+  turnoverTaxRegistered?: boolean;
+
+  @IsOptional()
+  @IsEnum(EtimsMode)
+  etimsMode?: EtimsMode;
+
+  @IsOptional()
+  @IsString()
+  branchId?: string;
+
+  @IsOptional()
+  @IsBoolean()
+  pricesIncludeTax?: boolean;
+
+  @IsOptional()
+  @IsString()
+  defaultTaxCategoryId?: string | null;
 }

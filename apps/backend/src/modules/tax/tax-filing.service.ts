@@ -17,6 +17,7 @@ export class TaxFilingService {
   async ensureRecord(
     client: TaxDbClient,
     invoiceId: string,
+    options: { recordZeroTax?: boolean } = {},
   ): Promise<TaxInvoiceRecord | null> {
     const invoice = await client.invoice.findUniqueOrThrow({
       where: { id: invoiceId },
@@ -34,7 +35,7 @@ export class TaxFilingService {
     });
 
     // No tax and never filed — nothing to record (a non-registered org).
-    if (taxAmount.isZero() && !existing) {
+    if (taxAmount.isZero() && !existing && !options.recordZeroTax) {
       return null;
     }
 

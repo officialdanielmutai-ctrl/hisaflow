@@ -1,5 +1,6 @@
 import { BadRequestException } from '@nestjs/common';
 import {
+  EtimsMode,
   EtimsEnvironment,
   EtimsIntegrationType,
   EtimsRegistrationStatus,
@@ -19,6 +20,12 @@ function makeRegistration(
     id: 'tr_1',
     organizationId: 'org_1',
     kraPin: 'P051234567X',
+    vatRegistered: true,
+    turnoverTaxRegistered: false,
+    etimsMode: EtimsMode.VSCU_INTEGRATED,
+    branchId: '00',
+    pricesIncludeTax: true,
+    defaultTaxCategoryId: null,
     integrationType: EtimsIntegrationType.VSCU,
     status: EtimsRegistrationStatus.PIN_CAPTURED,
     environment: EtimsEnvironment.SANDBOX,
@@ -70,6 +77,9 @@ describe('TaxRegistrationService (Phase A)', () => {
     expect(view.status).toBe('NOT_REGISTERED');
     expect(view.canFileLive).toBe(false);
     expect(view.kraPin).toBeNull();
+    expect(view.vatRegistered).toBe(false);
+    expect(view.turnoverTaxRegistered).toBe(false);
+    expect(view.pricesIncludeTax).toBe(true);
   });
 
   it('captures a KRA PIN as PIN_CAPTURED — never as active', async () => {
@@ -81,6 +91,39 @@ describe('TaxRegistrationService (Phase A)', () => {
     expect(view.environment).toBe(EtimsEnvironment.SANDBOX);
     expect(view.integrationType).toBe(EtimsIntegrationType.VSCU);
     expect(view.canFileLive).toBe(false);
+    expect(view.vatRegistered).toBe(false);
+    expect(view.turnoverTaxRegistered).toBe(false);
+    expect(view.etimsMode).toBe(EtimsMode.NONE);
+  });
+
+  it('saves independent VAT and TOT settings and allows clearing the default category', async () => {
+    const { service, update } = build(
+      makeRegistration({ defaultTaxCategoryId: 'tax_category_1' }),
+    );
+
+    const view = await service.save('org_1', {
+      kraPin: 'P051234567X',
+      vatRegistered: true,
+      turnoverTaxRegistered: true,
+      etimsMode: EtimsMode.LITE,
+      branchId: '02',
+      pricesIncludeTax: false,
+      defaultTaxCategoryId: null,
+    });
+
+    expect(update).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          vatRegistered: true,
+          turnoverTaxRegistered: true,
+          etimsMode: EtimsMode.LITE,
+          branchId: '02',
+          pricesIncludeTax: false,
+          defaultTaxCategoryId: null,
+        }),
+      }),
+    );
+    expect(view.defaultTaxCategoryId).toBeNull();
   });
 
   it('resets a rejected registration to PIN_CAPTURED when the PIN is edited', async () => {
