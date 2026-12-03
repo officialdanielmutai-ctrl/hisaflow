@@ -14,6 +14,16 @@ interface BuildSeed {
   roomTotal?: string;
   consumptionTotal?: string;
   lineTaxSum?: string;
+  lineItems?: Array<{
+    id: string;
+    quantity: Prisma.Decimal;
+    unitPrice: Prisma.Decimal;
+    taxRate: Prisma.Decimal;
+  }>;
+  invoiceStatus?: 'DRAFT' | 'ISSUED' | 'PARTIAL' | 'PAID' | 'VOIDED';
+  amountPaid?: string;
+  sourceRoomTotal?: string | null;
+  pricesIncludeTax?: boolean;
 }
 
 function build(seed: BuildSeed = {}) {
@@ -34,7 +44,25 @@ function build(seed: BuildSeed = {}) {
     organizationId: 'org_1',
     roomTotal: new Prisma.Decimal(seed.roomTotal ?? '0'),
     consumptionTotal: new Prisma.Decimal(seed.consumptionTotal ?? '0'),
+    sourceRoomTotal:
+      seed.sourceRoomTotal === null
+        ? null
+        : new Prisma.Decimal(seed.sourceRoomTotal ?? seed.roomTotal ?? '0'),
+    sourceConsumptionTotal: new Prisma.Decimal(seed.consumptionTotal ?? '0'),
+    sourceAdjustmentsTotal: new Prisma.Decimal('0'),
+    pricesIncludeTax: seed.pricesIncludeTax ?? true,
+    taxRate: new Prisma.Decimal(
+      seed.taxCategoryRate ?? (vatRegistered ? '0.16' : '0'),
+    ),
+    taxCategoryId: vatRegistered ? 'cat_1' : null,
+    taxCategoryCode: vatRegistered ? 'STD' : null,
+    taxCategoryName: vatRegistered ? 'Standard VAT' : null,
+    taxTotal: new Prisma.Decimal('0'),
+    status: seed.invoiceStatus ?? 'DRAFT',
+    amountPaid: new Prisma.Decimal(seed.amountPaid ?? '0'),
+    lineItems: seed.lineItems ?? [],
   }));
+  const lineUpdate = jest.fn(async () => ({ id: 'line_1' }));
   const lineCreate = jest.fn(
     async ({ data }: { data: Record<string, unknown> }) => ({
       id: 'line_1',
@@ -46,10 +74,13 @@ function build(seed: BuildSeed = {}) {
   }));
   const registrationFindUnique = jest.fn(async () =>
     vatRegistered || turnoverTaxRegistered
-      ? { vatRegistered, defaultTaxCategoryId }
+      ? { vatRegistered, defaultTaxCategoryId, pricesIncludeTax: true }
       : null,
   );
   const categoryFindUnique = jest.fn(async () => ({
+    id: 'cat_1',
+    code: 'STD',
+    name: 'Standard VAT',
     rate: new Prisma.Decimal(seed.taxCategoryRate ?? '0.16'),
     kind: seed.taxCategoryKind ?? 'STANDARD',
     status: seed.taxCategoryStatus ?? 'VERIFIED',
@@ -66,6 +97,7 @@ function build(seed: BuildSeed = {}) {
     },
     invoiceLineItem: {
       create: lineCreate,
+      update: lineUpdate,
       aggregate: lineAggregate,
     },
     taxRegistration: { findUnique: registrationFindUnique },
@@ -81,6 +113,7 @@ function build(seed: BuildSeed = {}) {
     invoiceCreate,
     invoiceUpdate,
     lineCreate,
+    lineUpdate,
     lineAggregate,
     categoryFindUnique,
     ensureRecord,
@@ -349,6 +382,98 @@ describe('InvoiceTaxService (Phase B)', () => {
           }),
         }),
       );
+    });
+
+    it('taxes an exclusive line using the invoice category snapshot', async () => {
+      const { service, client, lineCreate } = build({
+        vatRegistered: true,
+        pricesIncludeTax: false,
+      });
+
+      await service.createLineItem(client, {
+        invoiceId: 'inv_1',
+        description: 'Service',
+        quantity: new Prisma.Decimal(1),
+        unitPrice: new Prisma.Decimal(1000),
+        total: new Prisma.Decimal(1000),
+      });
+
+      const arg = lineCreate.mock.calls[0][0] as {
+        data: {
+          total: Prisma.Decimal;
+          netAmount: Prisma.Decimal;
+          taxAmount: Prisma.Decimal;
+        };
+      };
+      expect(arg.data.netAmount.toString()).toBe('1000');
+      expect(arg.data.taxAmount.toString()).toBe('160');
+      expect(arg.data.total.toString()).toBe('1160');
+    });
+  });
+
+  describe('setPricingMode', () => {
+    it('recalculates base and line totals from the original entered amounts', async () => {
+      const {
+        service,
+        client,
+        invoiceUpdate,
+        lineUpdate,
+      } = build({
+        vatRegistered: true,
+        roomTotal: '1160',
+        sourceRoomTotal: '1160',
+        lineItems: [{
+          id: 'line_1',
+          quantity: new Prisma.Decimal(1),
+          unitPrice: new Prisma.Decimal(1160),
+          taxRate: new Prisma.Decimal('0.16'),
+        }],
+      });
+
+      await service.setPricingMode(client, 'inv_1', false);
+
+      expect(lineUpdate).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: { id: 'line_1' },
+          data: {
+            total: new Prisma.Decimal('1345.6'),
+            netAmount: new Prisma.Decimal('1160'),
+            taxAmount: new Prisma.Decimal('185.6'),
+          },
+        }),
+      );
+      const update = invoiceUpdate.mock.calls.at(-1)?.[0] as {
+        data: {
+          pricesIncludeTax: boolean;
+          roomTotal: Prisma.Decimal;
+          adjustmentsTotal: Prisma.Decimal;
+          taxTotal: Prisma.Decimal;
+        };
+      };
+      expect(update.data.pricesIncludeTax).toBe(false);
+      expect(update.data.roomTotal.toString()).toBe('1345.6');
+      expect(update.data.adjustmentsTotal.toString()).toBe('1345.6');
+      expect(update.data.taxTotal.toString()).toBe('371.2');
+    });
+
+    it('does not reprice issued or paid invoices', async () => {
+      const issued = build({ invoiceStatus: 'ISSUED' });
+      await expect(
+        issued.service.setPricingMode(issued.client, 'inv_1', false),
+      ).rejects.toThrow('only be changed on an unpaid draft');
+
+      const paid = build({ amountPaid: '1' });
+      await expect(
+        paid.service.setPricingMode(paid.client, 'inv_1', false),
+      ).rejects.toThrow('only be changed on an unpaid draft');
+    });
+
+    it('does not reprice legacy invoices without source amount snapshots', async () => {
+      const { service, client } = build({ sourceRoomTotal: null });
+
+      await expect(
+        service.setPricingMode(client, 'inv_1', false),
+      ).rejects.toThrow('predates pricing-mode snapshots');
     });
   });
 });

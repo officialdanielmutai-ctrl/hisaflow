@@ -7,7 +7,7 @@ import {
 import { TaxDbClient } from './tax-client';
 import { TaxFilingService } from './tax-filing.service';
 import {
-  calculateInclusiveTax,
+  calculateTax,
   toDecimal,
 } from './tax-calculator';
 
@@ -36,8 +36,8 @@ export class InvoiceTaxService {
   constructor(private readonly taxFiling: TaxFilingService) {}
 
   /**
-   * Create an invoice with its `taxTotal` computed from the (tax-inclusive)
-   * room/consumption/adjustments totals. Non-registered orgs get taxTotal = 0.
+   * Create an invoice, snapshotting the effective pricing mode, source amounts,
+   * and VAT category so later organization changes cannot reinterpret it.
    */
   async createInvoice(
     client: InvoiceTaxClient,
@@ -50,15 +50,46 @@ export class InvoiceTaxService {
       client,
       args.data.organizationId,
     );
-    const base = toDecimal(args.data.roomTotal)
-      .plus(toDecimal(args.data.consumptionTotal))
-      .plus(toDecimal(args.data.adjustmentsTotal));
-    const taxTotal = treatment.rate.isZero()
-      ? new Prisma.Decimal(0)
-      : calculateInclusiveTax(base, treatment.rate).taxAmount;
+    const pricesIncludeTax =
+      args.data.pricesIncludeTax ?? treatment.pricesIncludeTax;
+    const sourceRoomTotal = toDecimal(args.data.roomTotal);
+    const sourceConsumptionTotal = toDecimal(args.data.consumptionTotal);
+    const sourceAdjustmentsTotal = toDecimal(args.data.adjustmentsTotal);
+    const room = calculateTax(
+      sourceRoomTotal,
+      treatment.rate,
+      pricesIncludeTax,
+    );
+    const consumption = calculateTax(
+      sourceConsumptionTotal,
+      treatment.rate,
+      pricesIncludeTax,
+    );
+    const adjustments = calculateTax(
+      sourceAdjustmentsTotal,
+      treatment.rate,
+      pricesIncludeTax,
+    );
+    const taxTotal = room.taxAmount
+      .plus(consumption.taxAmount)
+      .plus(adjustments.taxAmount);
 
     const invoice = await client.invoice.create({
-      data: { ...args.data, taxTotal },
+      data: {
+        ...args.data,
+        roomTotal: room.grossAmount,
+        consumptionTotal: consumption.grossAmount,
+        adjustmentsTotal: adjustments.grossAmount,
+        pricesIncludeTax,
+        sourceRoomTotal,
+        sourceConsumptionTotal,
+        sourceAdjustmentsTotal,
+        taxCategoryId: treatment.categoryId,
+        taxCategoryCode: treatment.categoryCode,
+        taxCategoryName: treatment.categoryName,
+        taxRate: treatment.rate,
+        taxTotal,
+      },
       include: args.include,
     });
 
@@ -89,39 +120,61 @@ export class InvoiceTaxService {
         organizationId: true,
         roomTotal: true,
         consumptionTotal: true,
+        pricesIncludeTax: true,
+        sourceRoomTotal: true,
+        taxRate: true,
+        taxCategoryId: true,
+        taxCategoryCode: true,
+        taxCategoryName: true,
+        taxTotal: true,
       },
     });
 
-    const treatment = await this.resolveVatTreatment(
-      client,
-      invoice.organizationId,
-    );
-    const { netAmount, taxAmount, taxRate } = calculateInclusiveTax(
+    const hasSnapshot = invoice.sourceRoomTotal != null;
+    const legacyTreatment = hasSnapshot
+      ? null
+      : await this.resolveVatTreatment(client, invoice.organizationId);
+    const rate = hasSnapshot ? invoice.taxRate : legacyTreatment!.rate;
+    const categoryId = hasSnapshot
+      ? invoice.taxCategoryId
+      : legacyTreatment!.categoryId;
+    const categoryCode = hasSnapshot
+      ? invoice.taxCategoryCode
+      : legacyTreatment!.categoryCode;
+    const categoryName = hasSnapshot
+      ? invoice.taxCategoryName
+      : legacyTreatment!.categoryName;
+    const { netAmount, taxAmount, taxRate, grossAmount } = calculateTax(
       data.total,
-      treatment.rate,
+      rate,
+      invoice.pricesIncludeTax,
     );
 
     const lineItem = await client.invoiceLineItem.create({
-      data: { ...data, netAmount, taxAmount, taxRate },
-    });
-
-    const nonItemisedBase = toDecimal(invoice.roomTotal).plus(
-      toDecimal(invoice.consumptionTotal),
-    );
-    await client.invoice.update({
-      where: { id: data.invoiceId },
       data: {
-        adjustmentsTotal: { increment: data.total },
-        taxTotal: await this.taxTotalFor(
-          client,
-          data.invoiceId,
-          nonItemisedBase,
-          treatment.rate,
-        ),
+        ...data,
+        total: grossAmount,
+        netAmount,
+        taxAmount,
+        taxRate,
+        taxCategoryId: categoryId,
+        taxCategoryCode: categoryCode,
+        taxCategoryName: categoryName,
       },
     });
 
-    if (treatment.vatRegistered) {
+    const taxTotal = hasSnapshot
+      ? await this.taxTotalFor(client, data.invoiceId)
+      : toDecimal(invoice.taxTotal).plus(taxAmount);
+    await client.invoice.update({
+      where: { id: data.invoiceId },
+      data: {
+        adjustmentsTotal: { increment: grossAmount },
+        taxTotal,
+      },
+    });
+
+    if (legacyTreatment?.vatRegistered || categoryId) {
       await this.taxFiling.ensureRecord(client, data.invoiceId, {
         recordZeroTax: true,
       });
@@ -138,24 +191,107 @@ export class InvoiceTaxService {
     const invoice = await client.invoice.findUniqueOrThrow({
       where: { id: invoiceId },
       select: {
-        organizationId: true,
-        roomTotal: true,
-        consumptionTotal: true,
+        sourceRoomTotal: true,
+        taxTotal: true,
       },
     });
-    const treatment = await this.resolveVatTreatment(
-      client,
-      invoice.organizationId,
+    if (invoice.sourceRoomTotal == null) return invoice.taxTotal;
+    return this.taxTotalFor(client, invoiceId);
+  }
+
+  /**
+   * Change the pricing mode only while the invoice is still an unpaid draft.
+   * Source amounts and each line's unit price remain unchanged; totals and tax
+   * are recalculated from those original inputs.
+   */
+  async setPricingMode(
+    client: InvoiceTaxClient,
+    invoiceId: string,
+    pricesIncludeTax: boolean,
+  ): Promise<Invoice> {
+    const invoice = await client.invoice.findUniqueOrThrow({
+      where: { id: invoiceId },
+      include: { lineItems: true },
+    });
+
+    if (
+      invoice.status !== 'DRAFT' ||
+      !toDecimal(invoice.amountPaid).isZero()
+    ) {
+      throw new BadRequestException(
+        'Pricing mode can only be changed on an unpaid draft invoice',
+      );
+    }
+
+    if (
+      invoice.sourceRoomTotal == null ||
+      invoice.sourceConsumptionTotal == null ||
+      invoice.sourceAdjustmentsTotal == null
+    ) {
+      throw new BadRequestException(
+        'This invoice predates pricing-mode snapshots and cannot be safely repriced',
+      );
+    }
+
+    const room = calculateTax(
+      invoice.sourceRoomTotal,
+      invoice.taxRate,
+      pricesIncludeTax,
     );
-    const nonItemisedBase = toDecimal(invoice.roomTotal).plus(
-      toDecimal(invoice.consumptionTotal),
+    const consumption = calculateTax(
+      invoice.sourceConsumptionTotal,
+      invoice.taxRate,
+      pricesIncludeTax,
     );
-    return this.taxTotalFor(
-      client,
-      invoiceId,
-      nonItemisedBase,
-      treatment.rate,
+    const baseAdjustments = calculateTax(
+      invoice.sourceAdjustmentsTotal,
+      invoice.taxRate,
+      pricesIncludeTax,
     );
+    let lineGrossTotal = new Prisma.Decimal(0);
+    let lineTaxTotal = new Prisma.Decimal(0);
+
+    for (const line of invoice.lineItems) {
+      const sourceTotal = toDecimal(line.quantity).mul(line.unitPrice);
+      const breakdown = calculateTax(
+        sourceTotal,
+        line.taxRate,
+        pricesIncludeTax,
+      );
+      lineGrossTotal = lineGrossTotal.plus(breakdown.grossAmount);
+      lineTaxTotal = lineTaxTotal.plus(breakdown.taxAmount);
+      await client.invoiceLineItem.update({
+        where: { id: line.id },
+        data: {
+          total: breakdown.grossAmount,
+          netAmount: breakdown.netAmount,
+          taxAmount: breakdown.taxAmount,
+        },
+      });
+    }
+
+    const updatedInvoice = await client.invoice.update({
+      where: { id: invoiceId },
+      data: {
+        pricesIncludeTax,
+        roomTotal: room.grossAmount,
+        consumptionTotal: consumption.grossAmount,
+        adjustmentsTotal: baseAdjustments.grossAmount.plus(lineGrossTotal),
+        taxTotal: room.taxAmount
+          .plus(consumption.taxAmount)
+          .plus(baseAdjustments.taxAmount)
+          .plus(lineTaxTotal),
+      },
+      include: { lineItems: true, payments: true },
+    });
+
+    if (invoice.taxCategoryId) {
+      await this.taxFiling.ensureRecord(client, invoiceId, {
+        recordZeroTax: true,
+      });
+    }
+
+    return updatedInvoice;
   }
 
   /** Is this organization registered for VAT? */
@@ -176,13 +312,32 @@ export class InvoiceTaxService {
   private async resolveVatTreatment(
     client: InvoiceTaxClient,
     organizationId: string,
-  ): Promise<{ vatRegistered: boolean; rate: Prisma.Decimal }> {
+  ): Promise<{
+    vatRegistered: boolean;
+    pricesIncludeTax: boolean;
+    rate: Prisma.Decimal;
+    categoryId: string | null;
+    categoryCode: string | null;
+    categoryName: string | null;
+  }> {
     const registration = await client.taxRegistration.findUnique({
       where: { organizationId },
-      select: { vatRegistered: true, defaultTaxCategoryId: true },
+      select: {
+        vatRegistered: true,
+        defaultTaxCategoryId: true,
+        pricesIncludeTax: true,
+      },
     });
+    const pricesIncludeTax = registration?.pricesIncludeTax ?? true;
     if (!registration?.vatRegistered) {
-      return { vatRegistered: false, rate: new Prisma.Decimal(0) };
+      return {
+        vatRegistered: false,
+        pricesIncludeTax,
+        rate: new Prisma.Decimal(0),
+        categoryId: null,
+        categoryCode: null,
+        categoryName: null,
+      };
     }
 
     if (!registration.defaultTaxCategoryId) {
@@ -194,6 +349,9 @@ export class InvoiceTaxService {
     const category = await client.taxCategory.findUnique({
       where: { id: registration.defaultTaxCategoryId },
       select: {
+        id: true,
+        code: true,
+        name: true,
         rate: true,
         kind: true,
         status: true,
@@ -218,7 +376,14 @@ export class InvoiceTaxService {
       );
     }
 
-    return { vatRegistered: true, rate: toDecimal(category.rate) };
+    return {
+      vatRegistered: true,
+      pricesIncludeTax,
+      rate: toDecimal(category.rate),
+      categoryId: category.id,
+      categoryCode: category.code,
+      categoryName: category.name,
+    };
   }
 
   /**
@@ -229,16 +394,45 @@ export class InvoiceTaxService {
   private async taxTotalFor(
     client: InvoiceTaxClient,
     invoiceId: string,
-    nonItemisedBase: Prisma.Decimal,
-    rate: Prisma.Decimal,
   ): Promise<Prisma.Decimal> {
-    if (rate.isZero()) return new Prisma.Decimal(0);
-
+    const invoice = await client.invoice.findUniqueOrThrow({
+      where: { id: invoiceId },
+      select: {
+        sourceRoomTotal: true,
+        sourceConsumptionTotal: true,
+        sourceAdjustmentsTotal: true,
+        taxRate: true,
+        pricesIncludeTax: true,
+        taxTotal: true,
+      },
+    });
+    if (invoice.sourceRoomTotal == null) {
+      return invoice.taxTotal ?? new Prisma.Decimal(0);
+    }
+    if (toDecimal(invoice.taxRate).isZero()) return new Prisma.Decimal(0);
     const aggregate = await client.invoiceLineItem.aggregate({
       where: { invoiceId },
       _sum: { taxAmount: true },
     });
-    const baseTax = calculateInclusiveTax(nonItemisedBase, rate).taxAmount;
+    const baseTax = calculateTax(
+      invoice.sourceRoomTotal ?? 0,
+      invoice.taxRate,
+      invoice.pricesIncludeTax,
+    ).taxAmount
+      .plus(
+        calculateTax(
+          invoice.sourceConsumptionTotal ?? 0,
+          invoice.taxRate,
+          invoice.pricesIncludeTax,
+        ).taxAmount,
+      )
+      .plus(
+        calculateTax(
+          invoice.sourceAdjustmentsTotal ?? 0,
+          invoice.taxRate,
+          invoice.pricesIncludeTax,
+        ).taxAmount,
+      );
     return baseTax.plus(aggregate._sum.taxAmount ?? 0);
   }
 }

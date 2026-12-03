@@ -31,6 +31,12 @@ const INVOICE_STATUS_COLORS: Record<string, string> = {
   VOIDED: 'bg-red-100 text-red-600',
 };
 
+const formatInvoiceAmount = (value: number) =>
+  value.toLocaleString(undefined, {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  });
+
 function AddConsumptionModal({
   bookingId, token, orgId, onClose, onSuccess
 }: {
@@ -508,15 +514,52 @@ export default function BookingDetailPage({ params }: { params: Promise<{ id: st
               </span>
             </div>
 
+            <div className="flex items-center justify-between gap-3 mb-4 text-sm">
+              <span className="text-gray-500">Price entry</span>
+              {(isOwner || isManager) && invoice.status === 'DRAFT' ? (
+                <select
+                  aria-label="Invoice price entry mode"
+                  value={invoice.pricesIncludeTax ? 'inclusive' : 'exclusive'}
+                  disabled={
+                    !!actionLoading ||
+                    invoice.sourceRoomTotal == null ||
+                    invoice.sourceConsumptionTotal == null ||
+                    invoice.sourceAdjustmentsTotal == null
+                  }
+                  onChange={(event) => {
+                    const pricesIncludeTax = event.target.value === 'inclusive';
+                    void doAction('pricing-mode', (token) =>
+                      invoicesService
+                        .setPricingMode(
+                          id,
+                          pricesIncludeTax,
+                          token,
+                          orgId,
+                        )
+                        .then(() => {}),
+                    );
+                  }}
+                  className="rounded-lg border border-gray-200 bg-white px-3 py-1.5 text-sm text-gray-700 disabled:opacity-50"
+                >
+                  <option value="inclusive">Tax-inclusive</option>
+                  <option value="exclusive">Tax-exclusive</option>
+                </select>
+              ) : (
+                <span className="font-medium text-gray-700">
+                  {invoice.pricesIncludeTax ? 'Tax-inclusive' : 'Tax-exclusive'}
+                </span>
+              )}
+            </div>
+
             <div className="space-y-2 text-sm border-b border-gray-50 pb-4 mb-4">
               <div className="flex justify-between">
                 <span className="text-gray-500">Room Charges</span>
-                <span className="font-medium">{currency} {Number(invoice.roomTotal).toLocaleString()}</span>
+                <span className="font-medium">{currency} {formatInvoiceAmount(Number(invoice.roomTotal))}</span>
               </div>
               {Number(invoice.consumptionTotal) > 0 && (
                 <div className="flex justify-between">
                   <span className="text-gray-500">Consumption</span>
-                  <span className="font-medium">{currency} {Number(invoice.consumptionTotal).toLocaleString()}</span>
+                  <span className="font-medium">{currency} {formatInvoiceAmount(Number(invoice.consumptionTotal))}</span>
                 </div>
               )}
               {invoice.lineItems?.length > 0 && (
@@ -527,7 +570,7 @@ export default function BookingDetailPage({ params }: { params: Promise<{ id: st
                   {invoice.lineItems.map((item) => (
                     <div key={item.id} className="flex justify-between pl-2">
                       <span className="text-gray-600">{item.description}</span>
-                      <span className="font-medium">{currency} {Number(item.total).toLocaleString()}</span>
+                      <span className="font-medium">{currency} {formatInvoiceAmount(Number(item.total))}</span>
                     </div>
                   ))}
                 </>
@@ -535,17 +578,39 @@ export default function BookingDetailPage({ params }: { params: Promise<{ id: st
             </div>
 
             <div className="space-y-2 text-sm">
+              {invoice.taxCategoryCode && (
+                <>
+                  <div className="flex justify-between text-gray-500">
+                    <span>Subtotal (net)</span>
+                    <span>
+                      {currency}{' '}
+                      {formatInvoiceAmount(invoiceTotal - Number(invoice.taxTotal))}
+                    </span>
+                  </div>
+                  <div className="flex justify-between text-gray-500">
+                    <span>
+                      VAT
+                      {invoice.taxCategoryCode
+                        ? ` · ${invoice.taxCategoryCode}`
+                        : ''}
+                    </span>
+                    <span>
+                      {currency} {formatInvoiceAmount(Number(invoice.taxTotal))}
+                    </span>
+                  </div>
+                </>
+              )}
               <div className="flex justify-between font-bold">
                 <span>Total</span>
-                <span>{currency} {invoiceTotal.toLocaleString()}</span>
+                <span>{currency} {formatInvoiceAmount(invoiceTotal)}</span>
               </div>
               <div className="flex justify-between text-green-600">
                 <span>Paid</span>
-                <span className="font-medium">{currency} {Number(invoice.amountPaid).toLocaleString()}</span>
+                <span className="font-medium">{currency} {formatInvoiceAmount(Number(invoice.amountPaid))}</span>
               </div>
               <div className={`flex justify-between font-bold ${invoiceBalance > 0 ? 'text-red-600' : 'text-green-600'}`}>
                 <span>Balance</span>
-                <span>{currency} {invoiceBalance.toLocaleString()}</span>
+                <span>{currency} {formatInvoiceAmount(invoiceBalance)}</span>
               </div>
             </div>
 
@@ -561,7 +626,7 @@ export default function BookingDetailPage({ params }: { params: Promise<{ id: st
                         <span>{p.method}</span>
                         {p.note && <span className="text-gray-400">· {p.note}</span>}
                       </div>
-                      <span className="font-semibold">{currency} {Number(p.amount).toLocaleString()}</span>
+                      <span className="font-semibold">{currency} {formatInvoiceAmount(Number(p.amount))}</span>
                     </div>
                   ))}
                 </div>

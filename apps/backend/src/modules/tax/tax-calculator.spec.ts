@@ -1,5 +1,6 @@
 import { Prisma } from '@prisma/client';
 import {
+  calculateExclusiveTax,
   calculateInclusiveTax,
   toDecimal,
 } from './tax-calculator';
@@ -42,6 +43,22 @@ describe('tax-calculator (Phase B — standard VAT baseline)', () => {
     expect(result.grossAmount.toString()).toBe('699.97');
     expect(result.netAmount.toString()).toBe('603.42');
     expect(result.taxAmount.toString()).toBe('96.55');
+  });
+
+  it('adds exclusive VAT with per-line half-up rounding', () => {
+    const result = calculateExclusiveTax('2500', '0.16');
+
+    expect(result.netAmount.toString()).toBe('2500');
+    expect(result.taxAmount.toString()).toBe('400');
+    expect(result.grossAmount.toString()).toBe('2900');
+  });
+
+  it('rounds exclusive VAT before adding it to the gross amount', () => {
+    const result = calculateExclusiveTax('0.05', '0.16');
+
+    expect(result.netAmount.toString()).toBe('0.05');
+    expect(result.taxAmount.toString()).toBe('0.01');
+    expect(result.grossAmount.toString()).toBe('0.06');
   });
 
   it('coerces Prisma Decimal-ish and null inputs', () => {

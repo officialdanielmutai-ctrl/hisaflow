@@ -1,78 +1,78 @@
 generator client {
-  provider        = "prisma-client-js"
+  provider = "prisma-client-js"
 }
 
 datasource db {
-  provider   = "postgresql"
+  provider = "postgresql"
 }
 
 // ── Organizations (Tenants) ─────────────────────────────────────
 
 model Organization {
-  id           String   @id @default(cuid())
-  name         String
-  businessType String   @map("business_type")
-  currency     String   @default("KES")
-  country      String   @default("KE")
-  phone        String?
+  id            String   @id @default(cuid())
+  name          String
+  businessType  String   @map("business_type")
+  currency      String   @default("KES")
+  country       String   @default("KE")
+  phone         String?
   /// Public URL for the business logo shown in the signed-in app shell.
-  logoUrl      String?  @map("logo_url")
+  logoUrl       String?  @map("logo_url")
   /// Advisory plan intent captured at sign-up (?plan=solo|team). Never a
   /// purchase; the paywall only uses it to pre-select a tier.
-  preferredPlan String? @map("preferred_plan")
-  inviteCode   String?  @unique @map("invite_code")
-  createdAt    DateTime @default(now()) @map("created_at")
-  updatedAt    DateTime @updatedAt @map("updated_at")
+  preferredPlan String?  @map("preferred_plan")
+  inviteCode    String?  @unique @map("invite_code")
+  createdAt     DateTime @default(now()) @map("created_at")
+  updatedAt     DateTime @updatedAt @map("updated_at")
 
-  users                 OrgMembership[]
-  products              Product[]
-  inventoryItems        InventoryItem[]
-  transactions          InventoryTransaction[]
-  alerts                Alert[]
-  businessTransactions  BusinessTransaction[]
-  notes                 Note[]
-  creditRecords         CreditRecord[]
+  users                OrgMembership[]
+  products             Product[]
+  inventoryItems       InventoryItem[]
+  transactions         InventoryTransaction[]
+  alerts               Alert[]
+  businessTransactions BusinessTransaction[]
+  notes                Note[]
+  creditRecords        CreditRecord[]
 
   // ── Guest House relations ────────────────────────────────────
-  rooms                 Room[]
-  roomIssues            RoomIssue[]
-  guests                Guest[]
-  bookings              Booking[]
-  invoices              Invoice[]
+  rooms      Room[]
+  roomIssues RoomIssue[]
+  guests     Guest[]
+  bookings   Booking[]
+  invoices   Invoice[]
 
   // ── Retail / Wholesale ──────────────────────────────────────
-  tieredPriceRules      TieredPriceRule[]
+  tieredPriceRules TieredPriceRule[]
 
   // ── Chemist ─────────────────────────────────────────────────
-  stockBatches          StockBatch[]
+  stockBatches StockBatch[]
 
   // ── Restaurant ──────────────────────────────────────────────
-  tableOrders           TableOrder[]
+  tableOrders TableOrder[]
 
   // ── School ──────────────────────────────────────────────────
-  schoolClasses         SchoolClass[]
-  students              Student[]
-  academicTerms         AcademicTerm[]
-  feeStructures         FeeStructure[]
-  feeInvoices           FeeInvoice[]
+  schoolClasses SchoolClass[]
+  students      Student[]
+  academicTerms AcademicTerm[]
+  feeStructures FeeStructure[]
+  feeInvoices   FeeInvoice[]
 
   // ── ISP ──────────────────────────────────────────────────────
-  subscribers           Subscriber[]
-  servicePlans          ServicePlan[]
-  workOrders            WorkOrder[]
-  tickets               Ticket[]
-  routers               Router[]
+  subscribers  Subscriber[]
+  servicePlans ServicePlan[]
+  workOrders   WorkOrder[]
+  tickets      Ticket[]
+  routers      Router[]
 
   // ── HisaFlow Billing (Paywall) ───────────────────────────────
-  subscription          Subscription?
+  subscription Subscription?
 
   // ── Home workspace customisation ─────────────────────────────
-  userWorkspaces        UserWorkspace[]
+  userWorkspaces UserWorkspace[]
 
   // ── Tax / KRA eTIMS ──────────────────────────────────────────
-  taxRegistration       TaxRegistration?
-  taxInvoiceRecords     TaxInvoiceRecord[]
-  taxSyncQueue          TaxSyncQueue[]
+  taxRegistration   TaxRegistration?
+  taxInvoiceRecords TaxInvoiceRecord[]
+  taxSyncQueue      TaxSyncQueue[]
 
   @@map("organizations")
 }
@@ -88,11 +88,11 @@ model User {
   createdAt DateTime @default(now()) @map("created_at")
   updatedAt DateTime @updatedAt @map("updated_at")
 
-  memberships        OrgMembership[]
-  pushSubscriptions  PushSubscription[]
-  notes              Note[]
-  noteRestrictions   NoteRestriction[]
-  workspaces         UserWorkspace[]
+  memberships       OrgMembership[]
+  pushSubscriptions PushSubscription[]
+  notes             Note[]
+  noteRestrictions  NoteRestriction[]
+  workspaces        UserWorkspace[]
 
   @@map("users")
 }
@@ -106,13 +106,13 @@ enum OrgRole {
 }
 
 model OrgMembership {
-  id             String      @id @default(cuid())
-  userId         String      @map("user_id")
-  organizationId String      @map("organization_id")
-  role               OrgRole     @default(STAFF)
-  grantedPermissions String[]    @default([]) @map("granted_permissions")
-  revokedPermissions String[]    @default([]) @map("revoked_permissions")
-  createdAt          DateTime    @default(now()) @map("created_at")
+  id                 String   @id @default(cuid())
+  userId             String   @map("user_id")
+  organizationId     String   @map("organization_id")
+  role               OrgRole  @default(STAFF)
+  grantedPermissions String[] @default([]) @map("granted_permissions")
+  revokedPermissions String[] @default([]) @map("revoked_permissions")
+  createdAt          DateTime @default(now()) @map("created_at")
 
   user         User         @relation(fields: [userId], references: [id])
   organization Organization @relation(fields: [organizationId], references: [id])
@@ -160,16 +160,16 @@ model ProductCatalogEntry {
 }
 
 model Product {
-  id               String          @id @default(cuid())
-  organizationId   String          @map("organization_id")
-  name             String
-  category         String?
-  description      String?
-  createdAt        DateTime        @default(now()) @map("created_at")
-  updatedAt        DateTime        @updatedAt @map("updated_at")
+  id             String   @id @default(cuid())
+  organizationId String   @map("organization_id")
+  name           String
+  category       String?
+  description    String?
+  createdAt      DateTime @default(now()) @map("created_at")
+  updatedAt      DateTime @updatedAt @map("updated_at")
 
-  organization     Organization    @relation(fields: [organizationId], references: [id])
-  variants         InventoryItem[]
+  organization Organization    @relation(fields: [organizationId], references: [id])
+  variants     InventoryItem[]
 
   @@index([organizationId])
   @@map("products")
@@ -193,15 +193,15 @@ model InventoryItem {
   isActive         Boolean     @default(true) @map("is_active")
 
   // Business specific fields
-  expiryDate       DateTime?   @map("expiry_date")
-  serialNumber     String?     @map("serial_number")
-  batchNumber      String?     @map("batch_number")
+  expiryDate   DateTime? @map("expiry_date")
+  serialNumber String?   @map("serial_number")
+  batchNumber  String?   @map("batch_number")
 
   // Restaurant: marks this item as a composite menu item backed by a recipe
-  isComposite      Boolean     @default(false) @map("is_composite")
+  isComposite Boolean @default(false) @map("is_composite")
 
-  createdAt        DateTime    @default(now()) @map("created_at")
-  updatedAt        DateTime    @updatedAt @map("updated_at")
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
 
   organization     Organization           @relation(fields: [organizationId], references: [id])
   product          Product?               @relation(fields: [productId], references: [id])
@@ -222,15 +222,15 @@ model InventoryItem {
 }
 
 model PackagingUnit {
-  id               String      @id @default(cuid())
-  variantId        String      @map("variant_id")
-  name             String      // E.g., "Box of 100"
-  quantityPerUnit  Int         @map("quantity_per_unit") // e.g., 100
-  barcode          String?
-  costPrice        Decimal?    @map("cost_price") @db.Decimal(12, 2)
-  sellingPrice     Decimal?    @map("selling_price") @db.Decimal(12, 2)
+  id              String   @id @default(cuid())
+  variantId       String   @map("variant_id")
+  name            String // E.g., "Box of 100"
+  quantityPerUnit Int      @map("quantity_per_unit") // e.g., 100
+  barcode         String?
+  costPrice       Decimal? @map("cost_price") @db.Decimal(12, 2)
+  sellingPrice    Decimal? @map("selling_price") @db.Decimal(12, 2)
 
-  variant          InventoryItem @relation(fields: [variantId], references: [id], onDelete: Cascade)
+  variant InventoryItem @relation(fields: [variantId], references: [id], onDelete: Cascade)
 
   @@index([variantId])
   @@map("packaging_units")
@@ -239,14 +239,14 @@ model PackagingUnit {
 // ── Tiered Pricing (Wholesale) ───────────────────────────────────────────────
 
 model TieredPriceRule {
-  id              String        @id @default(cuid())
-  organizationId  String        @map("organization_id")
-  inventoryItemId String        @map("inventory_item_id")
-  minQuantity     Decimal       @map("min_quantity") @db.Decimal(12, 3)
-  pricePerUnit    Decimal       @map("price_per_unit") @db.Decimal(12, 2)
-  label           String?       // e.g. "Bulk (10+ cartons)"
-  createdAt       DateTime      @default(now()) @map("created_at")
-  updatedAt       DateTime      @updatedAt @map("updated_at")
+  id              String   @id @default(cuid())
+  organizationId  String   @map("organization_id")
+  inventoryItemId String   @map("inventory_item_id")
+  minQuantity     Decimal  @map("min_quantity") @db.Decimal(12, 3)
+  pricePerUnit    Decimal  @map("price_per_unit") @db.Decimal(12, 2)
+  label           String? // e.g. "Bulk (10+ cartons)"
+  createdAt       DateTime @default(now()) @map("created_at")
+  updatedAt       DateTime @updatedAt @map("updated_at")
 
   organization  Organization  @relation(fields: [organizationId], references: [id])
   inventoryItem InventoryItem @relation(fields: [inventoryItemId], references: [id], onDelete: Cascade)
@@ -259,16 +259,16 @@ model TieredPriceRule {
 // ── Stock Batches (Chemist / Pharmacy) ──────────────────────────────────────
 
 model StockBatch {
-  id              String    @id @default(cuid())
-  organizationId  String    @map("organization_id")
-  inventoryItemId String    @map("inventory_item_id")
-  batchNumber     String    @map("batch_number")
-  expiryDate      DateTime  @map("expiry_date")
-  quantity        Decimal   @db.Decimal(12, 3)
-  costPrice       Decimal?  @map("cost_price") @db.Decimal(12, 2)
-  receivedAt      DateTime  @default(now()) @map("received_at")
-  createdAt       DateTime  @default(now()) @map("created_at")
-  updatedAt       DateTime  @updatedAt @map("updated_at")
+  id              String   @id @default(cuid())
+  organizationId  String   @map("organization_id")
+  inventoryItemId String   @map("inventory_item_id")
+  batchNumber     String   @map("batch_number")
+  expiryDate      DateTime @map("expiry_date")
+  quantity        Decimal  @db.Decimal(12, 3)
+  costPrice       Decimal? @map("cost_price") @db.Decimal(12, 2)
+  receivedAt      DateTime @default(now()) @map("received_at")
+  createdAt       DateTime @default(now()) @map("created_at")
+  updatedAt       DateTime @updatedAt @map("updated_at")
 
   organization  Organization  @relation(fields: [organizationId], references: [id])
   inventoryItem InventoryItem @relation(fields: [inventoryItemId], references: [id], onDelete: Cascade)
@@ -281,13 +281,13 @@ model StockBatch {
 // ── Recipe / Bill of Materials (Restaurant) ──────────────────────────────────
 
 model RecipeIngredient {
-  id              String        @id @default(cuid())
-  compositeItemId String        @map("composite_item_id")
-  ingredientId    String        @map("ingredient_id")
-  quantityUsed    Decimal       @map("quantity_used") @db.Decimal(12, 4)
+  id              String  @id @default(cuid())
+  compositeItemId String  @map("composite_item_id")
+  ingredientId    String  @map("ingredient_id")
+  quantityUsed    Decimal @map("quantity_used") @db.Decimal(12, 4)
 
-  compositeItem   InventoryItem @relation("CompositeRecipes", fields: [compositeItemId], references: [id], onDelete: Cascade)
-  ingredient      InventoryItem @relation("UsedInRecipes", fields: [ingredientId], references: [id])
+  compositeItem InventoryItem @relation("CompositeRecipes", fields: [compositeItemId], references: [id], onDelete: Cascade)
+  ingredient    InventoryItem @relation("UsedInRecipes", fields: [ingredientId], references: [id])
 
   @@unique([compositeItemId, ingredientId])
   @@index([compositeItemId])
@@ -319,13 +319,13 @@ model TableOrder {
 }
 
 model TableOrderItem {
-  id          String        @id @default(cuid())
-  orderId     String        @map("order_id")
-  itemId      String        @map("item_id")
-  quantity    Decimal       @db.Decimal(12, 3)
-  unitPrice   Decimal       @map("unit_price") @db.Decimal(12, 2)
-  notes       String?
-  createdAt   DateTime      @default(now()) @map("created_at")
+  id        String   @id @default(cuid())
+  orderId   String   @map("order_id")
+  itemId    String   @map("item_id")
+  quantity  Decimal  @db.Decimal(12, 3)
+  unitPrice Decimal  @map("unit_price") @db.Decimal(12, 2)
+  notes     String?
+  createdAt DateTime @default(now()) @map("created_at")
 
   order TableOrder    @relation(fields: [orderId], references: [id], onDelete: Cascade)
   item  InventoryItem @relation(fields: [itemId], references: [id])
@@ -358,17 +358,17 @@ model InventoryTransaction {
   source         String          @default("web")
 
   // Business specific fields
-  clientName     String?         @map("client_name")
-  metadata       Json?
+  clientName String? @map("client_name")
+  metadata   Json?
 
   // Guest house: optional link to a booking (for consumption tracking)
-  bookingId      String?         @map("booking_id")
+  bookingId String? @map("booking_id")
 
   // ISP: optional link to a subscriber or work order (for equipment tracking)
-  subscriberId   String?         @map("subscriber_id")
-  workOrderId    String?         @map("work_order_id")
+  subscriberId String? @map("subscriber_id")
+  workOrderId  String? @map("work_order_id")
 
-  createdAt      DateTime        @default(now()) @map("created_at")
+  createdAt DateTime @default(now()) @map("created_at")
 
   organization Organization  @relation(fields: [organizationId], references: [id])
   item         InventoryItem @relation(fields: [itemId], references: [id])
@@ -427,8 +427,8 @@ model Alert {
   createdAt      DateTime      @default(now()) @map("created_at")
   updatedAt      DateTime      @updatedAt @map("updated_at")
 
-  organization  Organization   @relation(fields: [organizationId], references: [id])
-  item          InventoryItem? @relation(fields: [itemId], references: [id])
+  organization Organization   @relation(fields: [organizationId], references: [id])
+  item         InventoryItem? @relation(fields: [itemId], references: [id])
 
   @@unique([organizationId, itemId, type], name: "organizationId_itemId_type")
   @@index([organizationId, status])
@@ -444,7 +444,7 @@ model PushSubscription {
   auth      String
   createdAt DateTime @default(now()) @map("created_at")
 
-  user      User     @relation(fields: [userId], references: [id])
+  user User @relation(fields: [userId], references: [id])
 
   @@index([userId])
   @@map("push_subscriptions")
@@ -461,15 +461,15 @@ model BusinessTransaction {
   id             String         @id @default(cuid())
   organizationId String         @map("organization_id")
   type           BusinessTxType
-  category       String         // RENT | SALARY | UTILITIES | LOAN | SUPPLIES | TRANSPORT | MARKETING | TAX | SERVICES | OTHER_EXPENSE | SERVICE_FEE | OTHER_INCOME
+  category       String // RENT | SALARY | UTILITIES | LOAN | SUPPLIES | TRANSPORT | MARKETING | TAX | SERVICES | OTHER_EXPENSE | SERVICE_FEE | OTHER_INCOME
   amount         Decimal        @db.Decimal(12, 2)
   description    String?
-  staffName      String?        @map("staff_name")   // for SALARY entries
+  staffName      String?        @map("staff_name") // for SALARY entries
   date           DateTime       @default(now())
-  isRecurring    Boolean        @default(false)       @map("is_recurring")
+  isRecurring    Boolean        @default(false) @map("is_recurring")
   recurrenceRule String?        @map("recurrence_rule") // MONTHLY | WEEKLY | YEARLY
-  createdAt      DateTime       @default(now())       @map("created_at")
-  updatedAt      DateTime       @updatedAt            @map("updated_at")
+  createdAt      DateTime       @default(now()) @map("created_at")
+  updatedAt      DateTime       @updatedAt @map("updated_at")
 
   organization Organization @relation(fields: [organizationId], references: [id])
 
@@ -507,8 +507,8 @@ model Note {
   createdAt      DateTime       @default(now()) @map("created_at")
   updatedAt      DateTime       @updatedAt @map("updated_at")
 
-  organization   Organization   @relation(fields: [organizationId], references: [id])
-  author         User           @relation(fields: [authorId], references: [id])
+  organization   Organization      @relation(fields: [organizationId], references: [id])
+  author         User              @relation(fields: [authorId], references: [id])
   checklistItems ChecklistItem[]
   restrictions   NoteRestriction[]
 
@@ -555,20 +555,20 @@ enum CreditStatus {
 }
 
 model CreditRecord {
-  id               String       @id @default(cuid())
-  organizationId   String       @map("organization_id")
-  clientName       String       @map("client_name")
-  transactionId    String?      @unique @map("transaction_id")
-  amountTotal      Decimal      @db.Decimal(12, 2)
-  amountPaid       Decimal      @default(0) @db.Decimal(12, 2)
-  dueDate          DateTime?    @map("due_date")
-  status           CreditStatus @default(UNPAID)
-  notes            String?      @db.Text
-  createdAt        DateTime     @default(now()) @map("created_at")
-  updatedAt        DateTime     @updatedAt @map("updated_at")
+  id             String       @id @default(cuid())
+  organizationId String       @map("organization_id")
+  clientName     String       @map("client_name")
+  transactionId  String?      @unique @map("transaction_id")
+  amountTotal    Decimal      @db.Decimal(12, 2)
+  amountPaid     Decimal      @default(0) @db.Decimal(12, 2)
+  dueDate        DateTime?    @map("due_date")
+  status         CreditStatus @default(UNPAID)
+  notes          String?      @db.Text
+  createdAt      DateTime     @default(now()) @map("created_at")
+  updatedAt      DateTime     @updatedAt @map("updated_at")
 
-  organization     Organization @relation(fields: [organizationId], references: [id])
-  transaction      InventoryTransaction? @relation(fields: [transactionId], references: [id])
+  organization Organization          @relation(fields: [organizationId], references: [id])
+  transaction  InventoryTransaction? @relation(fields: [transactionId], references: [id])
 
   @@index([organizationId, status])
   @@map("credit_records")
@@ -593,7 +593,7 @@ model Room {
   id             String     @id @default(cuid())
   organizationId String     @map("organization_id")
   name           String
-  type           String     // "Single" | "Double" | "Suite" | custom string
+  type           String // "Single" | "Double" | "Suite" | custom string
   baseRate       Decimal    @map("base_rate") @db.Decimal(12, 2)
   status         RoomStatus @default(VACANT_CLEAN)
   isActive       Boolean    @default(true) @map("is_active")
@@ -697,29 +697,36 @@ enum InvoiceStatus {
 }
 
 model Invoice {
-  id               String        @id @default(cuid())
-  organizationId   String        @map("organization_id")
-  bookingId        String?       @unique @map("booking_id")
-  subscriberId     String?       @map("subscriber_id")
-  planId           String?       @map("plan_id")
-  status           InvoiceStatus @default(DRAFT)
-  roomTotal        Decimal       @map("room_total") @db.Decimal(12, 2)
-  consumptionTotal Decimal       @map("consumption_total") @db.Decimal(12, 2)
-  adjustmentsTotal Decimal       @default(0) @map("adjustments_total") @db.Decimal(12, 2)
-  // Tax component already contained in the (tax-inclusive) totals above.
-  // Computed automatically at creation; 0 for a non-tax-registered org.
-  taxTotal         Decimal       @default(0) @map("tax_total") @db.Decimal(12, 2)
-  amountPaid       Decimal       @default(0) @map("amount_paid") @db.Decimal(12, 2)
-  issuedAt         DateTime?     @map("issued_at")
-  dueDate          DateTime?     @map("due_date")
-  suspendedForNonPayment Boolean @default(false) @map("suspended_for_non_payment")
-  createdAt        DateTime      @default(now()) @map("created_at")
-  updatedAt        DateTime      @updatedAt @map("updated_at")
+  id                     String        @id @default(cuid())
+  organizationId         String        @map("organization_id")
+  bookingId              String?       @unique @map("booking_id")
+  subscriberId           String?       @map("subscriber_id")
+  planId                 String?       @map("plan_id")
+  status                 InvoiceStatus @default(DRAFT)
+  roomTotal              Decimal       @map("room_total") @db.Decimal(12, 2)
+  consumptionTotal       Decimal       @map("consumption_total") @db.Decimal(12, 2)
+  adjustmentsTotal       Decimal       @default(0) @map("adjustments_total") @db.Decimal(12, 2)
+  pricesIncludeTax       Boolean       @default(true) @map("prices_include_tax")
+  sourceRoomTotal        Decimal?      @map("source_room_total") @db.Decimal(12, 2)
+  sourceConsumptionTotal Decimal?      @map("source_consumption_total") @db.Decimal(12, 2)
+  sourceAdjustmentsTotal Decimal?      @map("source_adjustments_total") @db.Decimal(12, 2)
+  taxCategoryId          String?       @map("tax_category_id")
+  taxCategoryCode        String?       @map("tax_category_code")
+  taxCategoryName        String?       @map("tax_category_name")
+  taxRate                Decimal       @default(0) @map("tax_rate") @db.Decimal(7, 4)
+  taxTotal               Decimal       @default(0) @map("tax_total") @db.Decimal(12, 2)
+  amountPaid             Decimal       @default(0) @map("amount_paid") @db.Decimal(12, 2)
+  issuedAt               DateTime?     @map("issued_at")
+  dueDate                DateTime?     @map("due_date")
+  suspendedForNonPayment Boolean       @default(false) @map("suspended_for_non_payment")
+  createdAt              DateTime      @default(now()) @map("created_at")
+  updatedAt              DateTime      @updatedAt @map("updated_at")
 
   organization Organization      @relation(fields: [organizationId], references: [id])
   booking      Booking?          @relation(fields: [bookingId], references: [id])
   subscriber   Subscriber?       @relation(fields: [subscriberId], references: [id])
   plan         ServicePlan?      @relation(fields: [planId], references: [id])
+  taxCategory  TaxCategory?      @relation("InvoiceTaxCategory", fields: [taxCategoryId], references: [id], onDelete: SetNull)
   lineItems    InvoiceLineItem[]
   payments     Payment[]
   taxRecord    TaxInvoiceRecord?
@@ -730,21 +737,25 @@ model Invoice {
 }
 
 model InvoiceLineItem {
-  id          String   @id @default(cuid())
-  invoiceId   String   @map("invoice_id")
-  description String
-  quantity    Decimal  @db.Decimal(12, 3)
-  unitPrice   Decimal  @map("unit_price") @db.Decimal(12, 2)
+  id              String   @id @default(cuid())
+  invoiceId       String   @map("invoice_id")
+  description     String
+  quantity        Decimal  @db.Decimal(12, 3)
+  unitPrice       Decimal  @map("unit_price") @db.Decimal(12, 2)
   // `total` is the gross (tax-inclusive) amount, preserving its previous
   // "amount due" meaning. `netAmount` + `taxAmount` are the automatically
   // calculated split; both 0 when the org is not tax-registered.
-  total       Decimal  @db.Decimal(12, 2)
-  netAmount   Decimal  @default(0) @map("net_amount") @db.Decimal(12, 2)
-  taxAmount   Decimal  @default(0) @map("tax_amount") @db.Decimal(12, 2)
-  taxRate     Decimal  @default(0) @map("tax_rate") @db.Decimal(5, 4)
-  createdAt   DateTime @default(now()) @map("created_at")
+  total           Decimal  @db.Decimal(12, 2)
+  netAmount       Decimal  @default(0) @map("net_amount") @db.Decimal(12, 2)
+  taxAmount       Decimal  @default(0) @map("tax_amount") @db.Decimal(12, 2)
+  taxRate         Decimal  @default(0) @map("tax_rate") @db.Decimal(5, 4)
+  taxCategoryId   String?  @map("tax_category_id")
+  taxCategoryCode String?  @map("tax_category_code")
+  taxCategoryName String?  @map("tax_category_name")
+  createdAt       DateTime @default(now()) @map("created_at")
 
-  invoice Invoice @relation(fields: [invoiceId], references: [id], onDelete: Cascade)
+  invoice     Invoice      @relation(fields: [invoiceId], references: [id], onDelete: Cascade)
+  taxCategory TaxCategory? @relation("InvoiceLineTaxCategory", fields: [taxCategoryId], references: [id], onDelete: SetNull)
 
   @@index([invoiceId])
   @@map("invoice_line_items")
@@ -754,7 +765,7 @@ model Payment {
   id         String   @id @default(cuid())
   invoiceId  String   @map("invoice_id")
   amount     Decimal  @db.Decimal(12, 2)
-  method     String   // CASH | MPESA | CARD
+  method     String // CASH | MPESA | CARD
   note       String?
   recordedAt DateTime @default(now()) @map("recorded_at")
 
@@ -769,8 +780,8 @@ model Payment {
 model SchoolClass {
   id             String   @id @default(cuid())
   organizationId String   @map("organization_id")
-  name           String   // "Form 1", "Class 4 North", "PP2"
-  stream         String?  // "A", "B", or null if no streams
+  name           String // "Form 1", "Class 4 North", "PP2"
+  stream         String? // "A", "B", or null if no streams
   isActive       Boolean  @default(true) @map("is_active")
   notes          String?  @db.Text
   createdAt      DateTime @default(now()) @map("created_at")
@@ -812,7 +823,7 @@ model Student {
 model AcademicTerm {
   id             String    @id @default(cuid())
   organizationId String    @map("organization_id")
-  name           String    // "Term 1 2025"
+  name           String // "Term 1 2025"
   startDate      DateTime  @map("start_date")
   endDate        DateTime  @map("end_date")
   dueDate        DateTime? @map("due_date")
@@ -833,7 +844,7 @@ model FeeStructure {
   organizationId String   @map("organization_id")
   termId         String   @map("term_id")
   classId        String?  @map("class_id") // null = applies to all classes in term
-  name           String   // "Tuition Fee" | "Activity Fee" | "Exam Fee"
+  name           String // "Tuition Fee" | "Activity Fee" | "Exam Fee"
   amount         Decimal  @db.Decimal(12, 2)
   isOptional     Boolean  @default(false) @map("is_optional")
   createdAt      DateTime @default(now()) @map("created_at")
@@ -896,13 +907,13 @@ model FeeLineItem {
 }
 
 model FeePayment {
-  id          String   @id @default(cuid())
-  invoiceId   String   @map("invoice_id")
-  amount      Decimal  @db.Decimal(12, 2)
-  method      String   // CASH | MPESA | BANK
-  reference   String?  // M-Pesa confirmation code or bank ref
-  note        String?
-  recordedAt  DateTime @default(now()) @map("recorded_at")
+  id         String   @id @default(cuid())
+  invoiceId  String   @map("invoice_id")
+  amount     Decimal  @db.Decimal(12, 2)
+  method     String // CASH | MPESA | BANK
+  reference  String? // M-Pesa confirmation code or bank ref
+  note       String?
+  recordedAt DateTime @default(now()) @map("recorded_at")
 
   invoice FeeInvoice @relation(fields: [invoiceId], references: [id])
 
@@ -953,29 +964,29 @@ enum BillingCycle {
 }
 
 model Subscriber {
-  id             String           @id @default(cuid())
-  organizationId String           @map("organization_id")
-  name           String
-  phone          String
-  email          String?
-  address        String?
-  connectionType ConnectionType   @default(PPPOE) @map("connection_type")
-  planId         String?          @map("plan_id")
-  routerId       String?          @map("router_id")
-  routerAccountRef String?        @map("router_account_ref")
-  status         SubscriberStatus @default(ACTIVE)
-  notes          String?
-  createdAt      DateTime         @default(now()) @map("created_at")
-  updatedAt      DateTime         @updatedAt @map("updated_at")
+  id               String           @id @default(cuid())
+  organizationId   String           @map("organization_id")
+  name             String
+  phone            String
+  email            String?
+  address          String?
+  connectionType   ConnectionType   @default(PPPOE) @map("connection_type")
+  planId           String?          @map("plan_id")
+  routerId         String?          @map("router_id")
+  routerAccountRef String?          @map("router_account_ref")
+  status           SubscriberStatus @default(ACTIVE)
+  notes            String?
+  createdAt        DateTime         @default(now()) @map("created_at")
+  updatedAt        DateTime         @updatedAt @map("updated_at")
 
-  organization       Organization           @relation(fields: [organizationId], references: [id])
-  plan               ServicePlan?           @relation(fields: [planId], references: [id])
-  router             Router?                @relation(fields: [routerId], references: [id])
-  invoices           Invoice[]
-  workOrders         WorkOrder[]
-  tickets            Ticket[]
-  equipmentIssued    InventoryTransaction[]
-  routerActions      RouterAction[]
+  organization    Organization           @relation(fields: [organizationId], references: [id])
+  plan            ServicePlan?           @relation(fields: [planId], references: [id])
+  router          Router?                @relation(fields: [routerId], references: [id])
+  invoices        Invoice[]
+  workOrders      WorkOrder[]
+  tickets         Ticket[]
+  equipmentIssued InventoryTransaction[]
+  routerActions   RouterAction[]
 
   @@index([organizationId])
   @@index([organizationId, status])
@@ -983,17 +994,17 @@ model Subscriber {
 }
 
 model ServicePlan {
-  id             String       @id @default(cuid())
-  organizationId String       @map("organization_id")
+  id             String         @id @default(cuid())
+  organizationId String         @map("organization_id")
   name           String
   description    String?
-  price          Decimal      @db.Decimal(12, 2)
-  billingCycle   BillingCycle @default(MONTHLY) @map("billing_cycle")
+  price          Decimal        @db.Decimal(12, 2)
+  billingCycle   BillingCycle   @default(MONTHLY) @map("billing_cycle")
   connectionType ConnectionType @default(PPPOE) @map("connection_type")
-  speedMbps      Int?         @map("speed_mbps")
-  isActive       Boolean      @default(true) @map("is_active")
-  createdAt      DateTime     @default(now()) @map("created_at")
-  updatedAt      DateTime     @updatedAt @map("updated_at")
+  speedMbps      Int?           @map("speed_mbps")
+  isActive       Boolean        @default(true) @map("is_active")
+  createdAt      DateTime       @default(now()) @map("created_at")
+  updatedAt      DateTime       @updatedAt @map("updated_at")
 
   organization Organization @relation(fields: [organizationId], references: [id])
   subscribers  Subscriber[]
@@ -1016,9 +1027,9 @@ model WorkOrder {
   createdAt      DateTime        @default(now()) @map("created_at")
   updatedAt      DateTime        @updatedAt @map("updated_at")
 
-  organization    Organization           @relation(fields: [organizationId], references: [id])
-  subscriber      Subscriber             @relation(fields: [subscriberId], references: [id])
-  equipmentUsed   InventoryTransaction[]
+  organization  Organization           @relation(fields: [organizationId], references: [id])
+  subscriber    Subscriber             @relation(fields: [subscriberId], references: [id])
+  equipmentUsed InventoryTransaction[]
 
   @@index([organizationId])
   @@index([organizationId, status])
@@ -1070,9 +1081,9 @@ enum RouterActionStatus {
 model Router {
   id               String       @id @default(cuid())
   organizationId   String       @map("organization_id")
-  label            String       // e.g. "Tower A - Main POP"
-  host             String       // IP or hostname
-  port             Int          @default(8729)    // API-SSL default
+  label            String // e.g. "Tower A - Main POP"
+  host             String // IP or hostname
+  port             Int          @default(8729) // API-SSL default
   apiUsername      String       @map("api_username")
   apiPasswordEnc   String       @map("api_password_enc") // AES-256-CBC encrypted, iv:ciphertext hex
   connectionStatus RouterStatus @default(DISCONNECTED) @map("connection_status")
@@ -1128,22 +1139,22 @@ enum HisaflowPlanTier {
 /// HisaFlow's own subscription tiers. One row per tier; `paystackPlanCode` is
 /// populated in Phase B once the matching Paystack Plan object is created.
 model HisaflowPlan {
-  id               String          @id @default(cuid())
-  tier             HisaflowPlanTier @unique
-  name             String
-  description      String?
-  priceKes         Decimal         @map("price_kes") @db.Decimal(12, 2)
-  billingInterval  BillingCycle    @default(MONTHLY) @map("billing_interval")
-  seatAllowance    Int             @map("seat_allowance")
+  id                String           @id @default(cuid())
+  tier              HisaflowPlanTier @unique
+  name              String
+  description       String?
+  priceKes          Decimal          @map("price_kes") @db.Decimal(12, 2)
+  billingInterval   BillingCycle     @default(MONTHLY) @map("billing_interval")
+  seatAllowance     Int              @map("seat_allowance")
   // Optional per-extra-seat monthly rate. Null = overage tracked but not yet
   // priced (Section 1 never fixed a figure) — see open finding F-12.
-  perSeatOverageKes Decimal?       @map("per_seat_overage_kes") @db.Decimal(12, 2)
-  paystackPlanCode String?         @map("paystack_plan_code")
-  isActive         Boolean         @default(true) @map("is_active")
-  createdAt        DateTime        @default(now()) @map("created_at")
-  updatedAt        DateTime        @updatedAt @map("updated_at")
+  perSeatOverageKes Decimal?         @map("per_seat_overage_kes") @db.Decimal(12, 2)
+  paystackPlanCode  String?          @map("paystack_plan_code")
+  isActive          Boolean          @default(true) @map("is_active")
+  createdAt         DateTime         @default(now()) @map("created_at")
+  updatedAt         DateTime         @updatedAt @map("updated_at")
 
-  subscriptions Subscription[]
+  subscriptions   Subscription[]
   paymentAttempts PaymentAttempt[]
 
   @@map("hisaflow_plans")
@@ -1361,7 +1372,6 @@ model CommunicationConsent {
   @@map("communication_consents")
 }
 
-
 // ── Bulk Send Log (Level 5) ──────────────────────────────────────
 
 enum BulkSendChannel {
@@ -1392,21 +1402,21 @@ enum DeliveryStatus {
 }
 
 model BulkSendLog {
-  id              String             @id @default(cuid())
-  adminId         String             @map("admin_id")
-  adminName       String             @map("admin_name")
-  channel         BulkSendChannel
-  subject         String?            // Email only
-  body            String
-  recipientCount  Int                @map("recipient_count")
-  successCount    Int                @default(0) @map("success_count")
-  failureCount    Int                @default(0) @map("failure_count")
-  status          BulkSendStatus     @default(DRAFT)
-  filterSummary   String?            @map("filter_summary") // human-readable filter desc
-  sentAt          DateTime?          @map("sent_at")
-  createdAt       DateTime           @default(now()) @map("created_at")
+  id             String          @id @default(cuid())
+  adminId        String          @map("admin_id")
+  adminName      String          @map("admin_name")
+  channel        BulkSendChannel
+  subject        String? // Email only
+  body           String
+  recipientCount Int             @map("recipient_count")
+  successCount   Int             @default(0) @map("success_count")
+  failureCount   Int             @default(0) @map("failure_count")
+  status         BulkSendStatus  @default(DRAFT)
+  filterSummary  String?         @map("filter_summary") // human-readable filter desc
+  sentAt         DateTime?       @map("sent_at")
+  createdAt      DateTime        @default(now()) @map("created_at")
 
-  deliveries      CampaignDelivery[]
+  deliveries CampaignDelivery[]
 
   @@index([adminId])
   @@index([createdAt])
@@ -1414,16 +1424,16 @@ model BulkSendLog {
 }
 
 model CampaignDelivery {
-  id              String          @id @default(cuid())
-  bulkSendLogId   String          @map("bulk_send_log_id")
-  recipient       String          // email or phone
-  channel         BulkSendChannel
-  status          DeliveryStatus  @default(PENDING)
-  errorMessage    String?         @map("error_message")
-  deliveredAt     DateTime?       @map("delivered_at")
-  createdAt       DateTime        @default(now()) @map("created_at")
+  id            String          @id @default(cuid())
+  bulkSendLogId String          @map("bulk_send_log_id")
+  recipient     String // email or phone
+  channel       BulkSendChannel
+  status        DeliveryStatus  @default(PENDING)
+  errorMessage  String?         @map("error_message")
+  deliveredAt   DateTime?       @map("delivered_at")
+  createdAt     DateTime        @default(now()) @map("created_at")
 
-  bulkSendLog     BulkSendLog     @relation(fields: [bulkSendLogId], references: [id], onDelete: Cascade)
+  bulkSendLog BulkSendLog @relation(fields: [bulkSendLogId], references: [id], onDelete: Cascade)
 
   @@index([bulkSendLogId])
   @@index([recipient])
@@ -1475,21 +1485,21 @@ enum WorkItemStatus {
 }
 
 model AdminWorkItem {
-  id                  String            @id @default(cuid())
+  id                  String           @id @default(cuid())
   title               String
   description         String
-  priority            WorkItemPriority  @default(MEDIUM)
-  status              WorkItemStatus    @default(OPEN)
-  organizationId      String?           @map("organization_id")
-  organizationName    String?           @map("organization_name")
-  assignedToAdminId   String?           @map("assigned_to_admin_id")
-  assignedToAdminName String?           @map("assigned_to_admin_name")
-  createdByAdminId    String            @map("created_by_admin_id")
-  createdByAdminName  String            @map("created_by_admin_name")
-  resolutionNote      String?           @map("resolution_note")
-  resolvedAt          DateTime?         @map("resolved_at")
-  createdAt           DateTime          @default(now()) @map("created_at")
-  updatedAt           DateTime          @updatedAt @map("updated_at")
+  priority            WorkItemPriority @default(MEDIUM)
+  status              WorkItemStatus   @default(OPEN)
+  organizationId      String?          @map("organization_id")
+  organizationName    String?          @map("organization_name")
+  assignedToAdminId   String?          @map("assigned_to_admin_id")
+  assignedToAdminName String?          @map("assigned_to_admin_name")
+  createdByAdminId    String           @map("created_by_admin_id")
+  createdByAdminName  String           @map("created_by_admin_name")
+  resolutionNote      String?          @map("resolution_note")
+  resolvedAt          DateTime?        @map("resolved_at")
+  createdAt           DateTime         @default(now()) @map("created_at")
+  updatedAt           DateTime         @updatedAt @map("updated_at")
 
   @@index([status])
   @@index([priority])
@@ -1501,17 +1511,17 @@ model AdminWorkItem {
 // ── Read-Only Impersonation (Level 9) ────────────────────────────
 
 model ImpersonationToken {
-  id              String    @id @default(cuid())
-  adminId         String    @map("admin_id")
-  adminName       String    @map("admin_name")
-  targetOrgId     String    @map("target_org_id")
-  targetOrgName   String    @map("target_org_name")
-  reason          String
-  token           String    @unique
-  expiresAt       DateTime  @map("expires_at")
-  usedAt          DateTime? @map("used_at")
-  revokedAt       DateTime? @map("revoked_at")
-  createdAt       DateTime  @default(now()) @map("created_at")
+  id            String    @id @default(cuid())
+  adminId       String    @map("admin_id")
+  adminName     String    @map("admin_name")
+  targetOrgId   String    @map("target_org_id")
+  targetOrgName String    @map("target_org_name")
+  reason        String
+  token         String    @unique
+  expiresAt     DateTime  @map("expires_at")
+  usedAt        DateTime? @map("used_at")
+  revokedAt     DateTime? @map("revoked_at")
+  createdAt     DateTime  @default(now()) @map("created_at")
 
   @@index([adminId])
   @@index([targetOrgId])
@@ -1634,9 +1644,11 @@ model TaxCategory {
   createdAt      DateTime         @default(now()) @map("created_at")
   updatedAt      DateTime         @updatedAt @map("updated_at")
 
-  etimsMappings  EtimsTaxTypeMap[]
-  rules          TaxRule[]
-  defaultForOrgs TaxRegistration[]
+  etimsMappings   EtimsTaxTypeMap[]
+  rules           TaxRule[]
+  defaultForOrgs  TaxRegistration[]
+  invoiceDefaults Invoice[]         @relation("InvoiceTaxCategory")
+  invoiceLines    InvoiceLineItem[] @relation("InvoiceLineTaxCategory")
 
   @@index([code, status])
   @@index([kind, status])
@@ -1757,8 +1769,8 @@ model TaxInvoiceRecord {
   createdAt            DateTime         @default(now()) @map("created_at")
   updatedAt            DateTime         @updatedAt @map("updated_at")
 
-  organization Organization   @relation(fields: [organizationId], references: [id])
-  invoice      Invoice        @relation(fields: [invoiceId], references: [id], onDelete: Cascade)
+  organization Organization  @relation(fields: [organizationId], references: [id])
+  invoice      Invoice       @relation(fields: [invoiceId], references: [id], onDelete: Cascade)
   syncQueue    TaxSyncQueue?
 
   @@index([organizationId, status])

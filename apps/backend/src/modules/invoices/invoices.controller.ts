@@ -1,7 +1,16 @@
-import { Controller, Get, Post, Body, Param, UseGuards } from '@nestjs/common';
+import {
+  Controller,
+  Get,
+  Post,
+  Patch,
+  Body,
+  Param,
+  UseGuards,
+} from '@nestjs/common';
 import { InvoicesService } from './invoices.service';
 import { CreateInvoiceLineItemDto } from './dto/create-invoice-line-item.dto';
 import { CreatePaymentDto } from './dto/create-payment.dto';
+import { UpdateInvoicePricingModeDto } from './dto/update-invoice-pricing-mode.dto';
 import { ClerkAuthGuard } from '../../core/guards/clerk-auth.guard';
 import { RolesGuard } from '../../core/guards/roles.guard';
 import { Roles, AppRole } from '../../core/decorators/roles.decorator';
@@ -47,6 +56,20 @@ export class InvoicesController {
     @Body() createInvoiceLineItemDto: CreateInvoiceLineItemDto
   ) {
     return this.invoicesService.addLineItem(orgId, bookingId, createInvoiceLineItemDto);
+  }
+
+  @Patch('booking/:bookingId/pricing-mode')
+  @Roles(AppRole.OWNER, AppRole.MANAGER)
+  setPricingMode(
+    @OrgContext() orgId: string,
+    @Param('bookingId') bookingId: string,
+    @Body() dto: UpdateInvoicePricingModeDto,
+  ) {
+    return this.invoicesService.setPricingMode(
+      orgId,
+      bookingId,
+      dto.pricesIncludeTax,
+    );
   }
 
   @Post('booking/:bookingId/payment')

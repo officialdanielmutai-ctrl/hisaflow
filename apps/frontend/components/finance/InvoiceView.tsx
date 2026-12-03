@@ -5,6 +5,12 @@ import { type Invoice } from '@/services/invoices.service';
 import { type Booking } from '@/services/bookings.service';
 import { useMyOrganization } from '@/hooks/useMyOrganization';
 
+const formatInvoiceAmount = (value: number) =>
+  value.toLocaleString(undefined, {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  });
+
 export function InvoiceView({
   invoice,
   booking,
@@ -43,6 +49,9 @@ export function InvoiceView({
           </p>
           <p className="text-xs text-gray-500 mt-1">
             Date: {new Date().toLocaleDateString()}
+          </p>
+          <p className="text-xs text-gray-500 mt-1">
+            Price entry: {invoice.pricesIncludeTax ? 'Tax-inclusive' : 'Tax-exclusive'}
           </p>
         </div>
       </div>
@@ -101,7 +110,7 @@ export function InvoiceView({
             <td className="py-4 text-sm text-gray-500 text-right">—</td>
             <td className="py-4 text-sm text-gray-500 text-right">—</td>
             <td className="py-4 text-sm text-gray-900 text-right font-medium">
-              {Number(invoice.roomTotal).toLocaleString()}
+              {formatInvoiceAmount(Number(invoice.roomTotal))}
             </td>
           </tr>
           {Number(invoice.consumptionTotal) > 0 && (
@@ -112,7 +121,7 @@ export function InvoiceView({
               <td className="py-4 text-sm text-gray-500 text-right">—</td>
               <td className="py-4 text-sm text-gray-500 text-right">—</td>
               <td className="py-4 text-sm text-gray-900 text-right font-medium">
-                {Number(invoice.consumptionTotal).toLocaleString()}
+                {formatInvoiceAmount(Number(invoice.consumptionTotal))}
               </td>
             </tr>
           )}
@@ -125,10 +134,10 @@ export function InvoiceView({
                 {item.quantity}
               </td>
               <td className="py-4 text-sm text-gray-500 text-right">
-                {Number(item.unitPrice).toLocaleString()}
+                {formatInvoiceAmount(Number(item.unitPrice))}
               </td>
               <td className="py-4 text-sm text-gray-900 text-right font-medium">
-                {Number(item.total).toLocaleString()}
+                {formatInvoiceAmount(Number(item.total))}
               </td>
             </tr>
           ))}
@@ -139,21 +148,37 @@ export function InvoiceView({
       <div className="flex justify-end mb-8">
         <div className="w-64 space-y-3">
           <div className="flex justify-between text-sm">
-            <span className="text-gray-500 font-medium">Subtotal</span>
+            <span className="text-gray-500 font-medium">
+              {invoice.taxCategoryCode ? 'Subtotal (net)' : 'Subtotal'}
+            </span>
             <span className="text-gray-900 font-medium">
-              {currency} {invoiceTotal.toLocaleString()}
+              {currency}{' '}
+              {formatInvoiceAmount(
+                invoiceTotal -
+                (invoice.taxCategoryCode ? Number(invoice.taxTotal) : 0)
+              )}
             </span>
           </div>
+          {invoice.taxCategoryCode && (
+            <div className="flex justify-between text-sm">
+              <span className="text-gray-500 font-medium">
+                VAT · {invoice.taxCategoryCode}
+              </span>
+              <span className="text-gray-900 font-medium">
+                {currency} {formatInvoiceAmount(Number(invoice.taxTotal))}
+              </span>
+            </div>
+          )}
           <div className="flex justify-between text-sm text-green-600">
             <span className="font-medium">Total Paid</span>
             <span className="font-medium">
-              -{currency} {Number(invoice.amountPaid).toLocaleString()}
+              -{currency} {formatInvoiceAmount(Number(invoice.amountPaid))}
             </span>
           </div>
           <div className="flex justify-between text-base font-bold pt-3 border-t border-gray-100">
             <span className="text-gray-900">Balance Due</span>
             <span className={balance > 0 ? 'text-red-600' : 'text-gray-900'}>
-              {currency} {balance.toLocaleString()}
+              {currency} {formatInvoiceAmount(balance)}
             </span>
           </div>
         </div>
@@ -173,7 +198,7 @@ export function InvoiceView({
                   {p.note ? ` (${p.note})` : ''}
                 </span>
                 <span className="font-medium text-gray-900">
-                  {currency} {Number(p.amount).toLocaleString()}
+                  {currency} {formatInvoiceAmount(Number(p.amount))}
                 </span>
               </div>
             ))}

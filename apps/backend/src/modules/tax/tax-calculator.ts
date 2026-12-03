@@ -27,6 +27,8 @@ export interface InclusiveTaxBreakdown {
   taxRate: Prisma.Decimal;
 }
 
+export interface ExclusiveTaxBreakdown extends InclusiveTaxBreakdown {}
+
 /**
  * Extract the tax component from a tax-inclusive amount.
  *
@@ -62,4 +64,35 @@ export function calculateInclusiveTax(
   const taxAmount = gross.minus(netAmount);
 
   return { grossAmount: gross, netAmount, taxAmount, taxRate };
+}
+
+/**
+ * Adds tax to a tax-exclusive amount. The net and tax are rounded separately
+ * to two decimals using half-up rounding, then summed for the customer total.
+ */
+export function calculateExclusiveTax(
+  netAmount: DecimalInput,
+  rate: DecimalInput,
+): ExclusiveTaxBreakdown {
+  const net = toDecimal(netAmount).toDecimalPlaces(
+    2,
+    Prisma.Decimal.ROUND_HALF_UP,
+  );
+  const taxRate = toDecimal(rate);
+  const taxAmount = net
+    .mul(taxRate)
+    .toDecimalPlaces(2, Prisma.Decimal.ROUND_HALF_UP);
+  const grossAmount = net.plus(taxAmount);
+
+  return { grossAmount, netAmount: net, taxAmount, taxRate };
+}
+
+export function calculateTax(
+  amount: DecimalInput,
+  rate: DecimalInput,
+  pricesIncludeTax: boolean,
+): InclusiveTaxBreakdown | ExclusiveTaxBreakdown {
+  return pricesIncludeTax
+    ? calculateInclusiveTax(amount, rate)
+    : calculateExclusiveTax(amount, rate);
 }

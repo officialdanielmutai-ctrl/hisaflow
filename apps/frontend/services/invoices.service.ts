@@ -1,4 +1,4 @@
-import { apiGet, apiPost } from '@/lib/api-client';
+import { apiGet, apiPatch, apiPost } from '@/lib/api-client';
 
 export interface InvoiceLineItem {
   id: string;
@@ -6,6 +6,11 @@ export interface InvoiceLineItem {
   quantity: number;
   unitPrice: number;
   total: number;
+  netAmount: number;
+  taxAmount: number;
+  taxRate: number;
+  taxCategoryCode?: string | null;
+  taxCategoryName?: string | null;
 }
 
 export interface Payment {
@@ -23,6 +28,14 @@ export interface Invoice {
   roomTotal: number;
   consumptionTotal: number;
   adjustmentsTotal: number;
+  pricesIncludeTax: boolean;
+  taxTotal: number;
+  taxCategoryCode?: string | null;
+  taxCategoryName?: string | null;
+  taxRate: number;
+  sourceRoomTotal?: number | null;
+  sourceConsumptionTotal?: number | null;
+  sourceAdjustmentsTotal?: number | null;
   amountPaid: number;
   issuedAt?: string | null;
   lineItems: InvoiceLineItem[];
@@ -44,6 +57,20 @@ export const invoicesService = {
 
   async addLineItem(bookingId: string, description: string, quantity: number, unitPrice: number, token: string, orgId: string): Promise<Invoice> {
     return apiPost(`/invoices/booking/${bookingId}/line-items`, token, orgId, { description, quantity, unitPrice });
+  },
+
+  async setPricingMode(
+    bookingId: string,
+    pricesIncludeTax: boolean,
+    token: string,
+    orgId: string,
+  ): Promise<Invoice> {
+    return apiPatch(
+      `/invoices/booking/${bookingId}/pricing-mode`,
+      token,
+      orgId,
+      { pricesIncludeTax },
+    );
   },
 
   async addPayment(bookingId: string, amount: number, method: string, token: string, orgId: string, note?: string): Promise<Invoice> {

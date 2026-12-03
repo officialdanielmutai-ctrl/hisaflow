@@ -111,6 +111,18 @@ export class InvoicesService {
     });
   }
 
+  async setPricingMode(
+    organizationId: string,
+    bookingId: string,
+    pricesIncludeTax: boolean,
+  ) {
+    const invoice = await this.getDraftForBooking(organizationId, bookingId);
+
+    return this.prisma.db.$transaction((tx) =>
+      this.invoiceTax.setPricingMode(tx, invoice.id, pricesIncludeTax),
+    );
+  }
+
   async addPayment(organizationId: string, bookingId: string, dto: CreatePaymentDto) {
     const invoice = await this.getDraftForBooking(organizationId, bookingId);
     

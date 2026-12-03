@@ -34,8 +34,27 @@ function build(seed: Seed) {
       invoice: { create: invoiceCreate },
       taxRegistration: {
         findUnique: jest.fn(async () =>
-          seed.registered ? { id: 'tr_1', vatRegistered: true } : null,
+          seed.registered
+            ? {
+                id: 'tr_1',
+                vatRegistered: true,
+                defaultTaxCategoryId: 'cat_1',
+                pricesIncludeTax: true,
+              }
+            : null,
         ),
+      },
+      taxCategory: {
+        findUnique: jest.fn(async () => ({
+          id: 'cat_1',
+          code: 'STD',
+          name: 'Standard VAT',
+          rate: new Prisma.Decimal('0.16'),
+          kind: 'STANDARD',
+          status: 'VERIFIED',
+          effectiveFrom: new Date('2020-01-01'),
+          effectiveTo: null,
+        })),
       },
     },
   };
