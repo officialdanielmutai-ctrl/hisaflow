@@ -69,6 +69,13 @@ model_list:
   # ----------------------------------------------------------------------
   - model_name: hisaflow-assistant
     litellm_params:
+      model: bedrock/global.anthropic.claude-haiku-5-5
+      aws_region_name: us-east-1
+      aws_access_key_id: os.environ/AWS_ACCESS_KEY_ID
+      aws_secret_access_key: os.environ/AWS_SECRET_ACCESS_KEY
+
+  - model_name: hisaflow-assistant-fallback-0
+    litellm_params:
       model: groq/openai/gpt-oss-120b
       api_key: os.environ/GROQ_API_KEY
 
@@ -122,6 +129,8 @@ router_settings:
   # ----------------------------------------------------------------------
   fallbacks:
     - hisaflow-assistant:
+        - hisaflow-assistant-fallback-0
+    - hisaflow-assistant-fallback-0:
         - hisaflow-assistant-fallback-1
     - hisaflow-assistant-fallback-1:
         - hisaflow-assistant-fallback-2

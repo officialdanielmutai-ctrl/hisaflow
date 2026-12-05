@@ -6,7 +6,7 @@
 # LiteLLM SDK + FastAPI and fits in the 512 MB plan.
 # ════════════════════════════════════════════════════════════════════════
 
-FROM ghcr.io/berriai/litellm:main-v1.80.15-stable
+FROM ghcr.io/berriai/litellm:v1.106.12
 
 WORKDIR /app
 COPY config.yaml /app/config.yaml
