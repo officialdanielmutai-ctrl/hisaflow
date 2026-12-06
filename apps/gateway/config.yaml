@@ -69,7 +69,7 @@ model_list:
   # ----------------------------------------------------------------------
   - model_name: hisaflow-assistant
     litellm_params:
-      model: bedrock/global.anthropic.claude-haiku-5-5
+      model: bedrock/us.amazon.nova-lite-v1:0
       aws_region_name: us-east-1
       aws_access_key_id: os.environ/AWS_ACCESS_KEY_ID
       aws_secret_access_key: os.environ/AWS_SECRET_ACCESS_KEY
