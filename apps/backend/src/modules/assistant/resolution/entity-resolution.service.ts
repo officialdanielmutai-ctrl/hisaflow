@@ -97,6 +97,36 @@ const UNIT_REGEX = /\b(\d+(?:\.\d+)?\s*(?:kg|g|l|ml|litre|litres|liter|liters|pk
 /** Stop words that don't differentiate inventory items when multi-word. */
 const STOP_WORDS = new Set(['of', 'for', 'the', 'a', 'an', 'in', 'to', 'and', 'with', 'wa', 'ya', 'za']);
 
+/** Extracts normalized size/measure tokens (e.g. "500ml", "1l", "2kg"). */
+function extractMeasureTokens(input: string): string[] {
+  const matches = input.toLowerCase().match(/\b\d+(?:\.\d+)?\s*(?:kg|g|l|ml|mg|litre|litres|liter|liters)\b/gi);
+  if (!matches) return [];
+  return matches.map((m) =>
+    m
+      .toLowerCase()
+      .replace(/\s+/g, '')
+      .replace(/(?:litres?|liters?)$/, 'l'),
+  );
+}
+
+/** Extracts normalized packaging unit words (e.g. "tin", "packet", "bottle"). */
+function extractPackagingUnits(input: string): string[] {
+  const matches = input
+    .toLowerCase()
+    .match(/\b(?:pkt|pkts|packet|packets|bag|bags|pcs|piece|pieces|sachet|sachets|dozen|box|boxes|tin|tins|bottle|bottles|roll|rolls|loaf|loaves)\b/gi);
+  if (!matches) return [];
+  return matches.map((u) => normalizePackUnit(u));
+}
+
+function normalizePackUnit(unit: string): string {
+  const u = unit.toLowerCase().trim();
+  if (u === 'pkt' || u === 'pkts' || u === 'packets') return 'packet';
+  if (u === 'boxes') return 'box';
+  if (u === 'loaves') return 'loaf';
+  if (u === 'pcs' || u === 'pieces') return 'piece';
+  return u.endsWith('s') && u.length > 3 ? u.slice(0, -1) : u;
+}
+
 function cleanString(input: string): string {
   return input
     .toLowerCase()
@@ -183,6 +213,8 @@ export class EntityResolutionService {
 
     const cleanedQuery = cleanString(query);
     const queryTokens = getMeaningfulTokens(cleanedQuery);
+    const queryMeasures = extractMeasureTokens(query);
+    const queryPackUnits = extractPackagingUnits(query);
 
     if (queryTokens.length === 0) {
       return { bestMatch: null, candidates: [], confidence: 'low' };
@@ -241,12 +273,15 @@ export class EntityResolutionService {
       const displayName = inventoryDisplayName(item);
       const cleanedTarget = cleanString(displayName);
       const targetTokens = getMeaningfulTokens(cleanedTarget);
+      const targetMeasures = extractMeasureTokens(displayName);
 
       let score = 0;
 
-      // 1. Exact match
-      if (displayName.toLowerCase() === query.toLowerCase() || cleanedTarget === cleanedQuery) {
+      // 1. Exact match (distinguish true literal match from unit-stripped match)
+      if (displayName.toLowerCase() === query.toLowerCase()) {
         score = 1.0;
+      } else if (cleanedTarget === cleanedQuery) {
+        score = 0.96;
       }
       // 1b. Exact match with any synonym phrase (e.g. "unga" <-> "maize flour", "sukari" <-> "sugar")
       else if (synonymPhrases.has(cleanedTarget)) {
@@ -320,6 +355,26 @@ export class EntityResolutionService {
       // (e.g. query has "brown" and candidate has "white", or query has "syrup" and candidate has "tablet")
       if (score > 0 && hasConflictingAttribute(queryTokens, targetTokens)) {
         score = score * 0.20;
+      }
+
+      // 6. Disambiguate size/measure variants (e.g. "Fresh milk 1L" vs "Fresh milk 500ml")
+      if (score > 0 && queryMeasures.length > 0 && targetMeasures.length > 0) {
+        const measureMatches = queryMeasures.some((qm) =>
+          targetMeasures.includes(qm),
+        );
+        if (measureMatches) {
+          score = Math.min(1.0, score + 0.04);
+        } else {
+          score = score * 0.50;
+        }
+      }
+
+      // 7. Boost items whose packaging unit matches what the user said (e.g. "2 tins of milk")
+      if (score > 0 && queryPackUnits.length > 0 && item.unit) {
+        const targetPackUnit = normalizePackUnit(item.unit);
+        if (queryPackUnits.includes(targetPackUnit)) {
+          score = Math.min(0.99, score + 0.08);
+        }
       }
 
       if (score >= 0.50) {

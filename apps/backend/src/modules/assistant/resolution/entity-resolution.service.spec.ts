@@ -308,4 +308,49 @@ describe('EntityResolutionService', () => {
       expect(res.bestMatch?.id).toBe('item_chalk_white');
     });
   });
+
+  describe('Size & packaging unit disambiguation', () => {
+    const milkInventory = [
+      {
+        id: 'milk_fresh_500',
+        name: '500ml',
+        unit: 'packets',
+        quantity: 40,
+        sellingPrice: 65,
+        product: { name: 'Fresh milk' },
+      },
+      {
+        id: 'milk_fresh_1l',
+        name: '1L',
+        unit: 'packets',
+        quantity: 24,
+        sellingPrice: 120,
+        product: { name: 'Fresh milk' },
+      },
+      {
+        id: 'milk_coconut',
+        name: 'Default',
+        unit: 'tins',
+        quantity: 10,
+        sellingPrice: 250,
+        product: { name: 'Coconut milk' },
+      },
+    ];
+
+    beforeEach(() => {
+      mockPrisma.db.inventoryItem.findMany.mockResolvedValue(milkInventory);
+    });
+
+    it('disambiguates "Fresh milk 1L" from "Fresh milk 500ml"', async () => {
+      const res = await service.resolveInventoryItem('org_1', 'Fresh milk 1L');
+      expect(res.bestMatch).not.toBeNull();
+      expect(res.bestMatch?.id).toBe('milk_fresh_1l');
+    });
+
+    it('uses packaging unit ("tins of milk") to resolve Coconut milk (tins)', async () => {
+      const res = await service.resolveInventoryItem('org_1', '2 tins of milk');
+      expect(res.bestMatch).not.toBeNull();
+      expect(res.bestMatch?.id).toBe('milk_coconut');
+    });
+  });
 });
