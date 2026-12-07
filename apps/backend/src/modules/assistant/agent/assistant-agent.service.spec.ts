@@ -345,4 +345,69 @@ describe('AssistantAgentService', () => {
       content: 'what is in my stock?',
     });
   });
+
+  it('retries once when the model prints a tool call as plain text instead of invoking it', async () => {
+    const buildProposal = jest.fn(() => ({
+      args: { itemName: 'milk', quantity: 2 },
+      summary: 'Record sale of 2 milk',
+    }));
+    const { service, provider } = build({
+      tools: [writeTool('record_sale', buildProposal)],
+      completions: [
+        {
+          content:
+            'I have proposed to record the sale of 2 tins of milk.\n\nrecord_sale(quantity=2, itemName="milk")',
+          toolCalls: [],
+        },
+        {
+          content: null,
+          toolCalls: [
+            {
+              id: 'call_retry_1',
+              name: 'record_sale',
+              args: { itemName: 'milk', quantity: 2 },
+            },
+          ],
+        },
+        {
+          content: 'Please review and approve the sale proposal for 2 milk.',
+          toolCalls: [],
+        },
+      ],
+    });
+
+    const result = await service.run(
+      'org_1',
+      'user_1',
+      false,
+      'We sold 2 bottles of milk',
+    );
+
+    expect(provider.complete).toHaveBeenCalledTimes(3);
+    expect(result.proposals).toHaveLength(1);
+    expect(result.proposals[0].tool).toBe('record_sale');
+    expect(result.reply).toBe(
+      'Please review and approve the sale proposal for 2 milk.',
+    );
+  });
+
+  it('never leaks raw tool syntax to the user if retry still emits plain-text tool call', async () => {
+    const { service } = build({
+      tools: [writeTool('record_sale', jest.fn())],
+      completions: [
+        { content: 'record_sale(quantity=2, itemName="milk")', toolCalls: [] },
+        { content: 'record_sale(quantity=2, itemName="milk")', toolCalls: [] },
+      ],
+    });
+
+    const result = await service.run(
+      'org_1',
+      'user_1',
+      false,
+      'We sold 2 bottles of milk',
+    );
+
+    expect(result.proposals).toHaveLength(0);
+    expect(result.reply).not.toContain('record_sale(');
+  });
 });

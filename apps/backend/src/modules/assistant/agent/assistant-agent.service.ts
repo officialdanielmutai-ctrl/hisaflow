@@ -55,7 +55,9 @@ export class AssistantAgentService {
 
     const collected: AgentToolCall[] = [];
     const proposed: PublicProposal[] = [];
+    const availableToolNames = available.map((entry) => entry.name);
     let capped = false;
+    let leakedToolRetryUsed = false;
     let finalContent: string | null = null;
 
     for (;;) {
@@ -79,6 +81,33 @@ export class AssistantAgentService {
         };
       }
       if (completion.toolCalls.length === 0) {
+        const leaked = this.hasLeakedToolCallOrFakeProposal(
+          completion.content,
+          availableToolNames,
+          proposed.length,
+        );
+        if (leaked && !leakedToolRetryUsed) {
+          leakedToolRetryUsed = true;
+          this.logger.warn(
+            'Model emitted a text-based tool call or unbacked proposal claim; nudging to invoke real tool.',
+          );
+          messages.push(
+            { role: 'assistant', content: completion.content, toolCalls: [] },
+            {
+              role: 'user',
+              content:
+                'Do not write function/tool syntax or claim a proposal was created in plain text. Invoke the actual tool function now via tool calling.',
+            },
+          );
+          continue;
+        }
+        if (leaked) {
+          finalContent =
+            proposed.length > 0
+              ? `I've prepared ${proposed.length} proposal${proposed.length > 1 ? 's' : ''} for your review.`
+              : "I couldn't prepare that action properly. Please rephrase your request and try again.";
+          break;
+        }
         finalContent = completion.content;
         break;
       }
@@ -157,10 +186,35 @@ export class AssistantAgentService {
     return { reply, toolCalls: collected, proposals: proposed, capped };
   }
 
+  private hasLeakedToolCallOrFakeProposal(
+    content: string | null,
+    toolNames: string[],
+    proposedCount: number,
+  ): boolean {
+    if (!content) return false;
+    const escaped = toolNames
+      .filter(Boolean)
+      .map((name) => name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
+    if (escaped.length > 0) {
+      const fnCallRegex = new RegExp(`\\b(?:${escaped.join('|')})\\s*\\(`, 'i');
+      if (fnCallRegex.test(content)) return true;
+    }
+    if (
+      proposedCount === 0 &&
+      /\b(proposed to|review and approve|approve the proposal|ready for your review)\b/i.test(
+        content,
+      )
+    ) {
+      return true;
+    }
+    return false;
+  }
+
   private systemPrompt(ctx: ToolContext): string {
     return [
       `You are HisaFlow's assistant for a Kenyan small business (business type: ${ctx.businessType}).`,
       'Reply in the language the user writes in (English, Swahili, or mixed). Keep replies short, warm and concrete.',
+      'Never write tool or function calls (such as record_sale(...)) as text in your reply, and never claim a proposal is ready for review unless you actually called the tool and received status "proposed" in this turn.',
       // Grounding: the assistant has no built-in knowledge of this business.
       'You have NO built-in knowledge of this business. Never invent, guess or "example" products, quantities, prices, customers, guests, bookings, invoices, subscribers, tickets, work orders or any other record.',
       'Before you state any fact about the business, call the matching read tool and use ONLY the data it returns. If a read tool returns an empty list, say plainly that there is nothing to show (for example, "You have no inventory items yet") and do not fill the gap with invented items.',
