@@ -341,7 +341,7 @@ function RetailDashboard() {
   if (error || !data) {
     return (
       <div className="py-12 text-center text-[var(--color-text-secondary)]">
-        {error ?? 'No data available'}
+        {error?.message ?? 'No data available'}
       </div>
     )
   }
