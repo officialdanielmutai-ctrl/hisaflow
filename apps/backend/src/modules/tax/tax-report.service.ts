@@ -26,8 +26,33 @@ export interface TaxReportInvoice {
   createdAt: Date;
 }
 
+export interface TaxCategorySummaryRow {
+  categoryCode: string;
+  categoryName: string;
+  lineCount: number;
+  netAmount: number;
+  taxAmount: number;
+  grossAmount: number;
+}
+
+export interface EstimatedTotSummary {
+  isEstimate: true;
+  label: string;
+  taxableTurnover: number;
+  rate: number | null;
+  estimatedTax: number | null;
+  dueDateDescription: string;
+  note?: string;
+}
+
 export interface TaxReportView {
-  registration: { status: string; canFileLive: boolean } | null;
+  registration: {
+    status: string;
+    canFileLive: boolean;
+    vatRegistered?: boolean;
+    turnoverTaxRegistered?: boolean;
+    etimsMode?: string;
+  } | null;
   period: { from: Date; to: Date; label: string };
   summary: {
     filed: number;
@@ -40,6 +65,11 @@ export interface TaxReportView {
     /** Tax that is signed/queued but not yet confirmed by KRA. */
     pendingTaxAmount: number;
   };
+  byCategory: TaxCategorySummaryRow[];
+  unclassifiedCount: number;
+  exportBlocked: boolean;
+  exportBlockedReason: string | null;
+  estimatedTot: EstimatedTotSummary | null;
   invoices: TaxReportInvoice[];
   generatedAt: Date;
 }
@@ -59,7 +89,14 @@ export class TaxReportService {
   ): Promise<TaxReportView> {
     const period = resolvePeriod(range);
 
-    const [registration, records] = await Promise.all([
+    const [
+      registration,
+      records,
+      invoiceLines,
+      saleTxs,
+      tableOrderItems,
+      verifiedTotCategory,
+    ] = await Promise.all([
       this.prisma.db.taxRegistration.findUnique({
         where: { organizationId },
       }),
@@ -73,6 +110,67 @@ export class TaxReportService {
         orderBy: { createdAt: 'desc' },
         include: { syncQueue: true, invoice: { select: { status: true } } },
       }),
+      this.prisma.db.invoiceLineItem?.findMany({
+        where: {
+          invoice: {
+            organizationId,
+            createdAt: { gte: period.from, lt: period.to },
+            status: { not: 'VOIDED' },
+          },
+        },
+        select: {
+          netAmount: true,
+          taxAmount: true,
+          total: true,
+          taxCategoryCode: true,
+          taxCategoryName: true,
+          needsReview: true,
+          invoice: { select: { kraCreditNoteNo: true } },
+        },
+      }) ?? Promise.resolve([]),
+      this.prisma.db.inventoryTransaction?.findMany({
+        where: {
+          organizationId,
+          type: 'SALE',
+          createdAt: { gte: period.from, lt: period.to },
+        },
+        select: {
+          netAmount: true,
+          taxAmount: true,
+          grossAmount: true,
+          taxCategoryCode: true,
+          taxCategoryName: true,
+          needsReview: true,
+        },
+      }) ?? Promise.resolve([]),
+      this.prisma.db.tableOrderItem?.findMany({
+        where: {
+          order: {
+            organizationId,
+            status: 'PAID',
+            closedAt: { gte: period.from, lt: period.to },
+          },
+        },
+        select: {
+          netAmount: true,
+          taxAmount: true,
+          grossAmount: true,
+          quantity: true,
+          unitPrice: true,
+          taxCategoryCode: true,
+          taxCategoryName: true,
+          needsReview: true,
+        },
+      }) ?? Promise.resolve([]),
+      this.prisma.db.taxCategory?.findFirst({
+        where: {
+          kind: 'TOT',
+          status: 'VERIFIED',
+          effectiveFrom: { lte: period.to },
+          OR: [{ effectiveTo: null }, { effectiveTo: { gt: period.from } }],
+        },
+        orderBy: { effectiveFrom: 'desc' },
+      }) ?? Promise.resolve(null),
     ]);
 
     const summary = {
@@ -122,11 +220,146 @@ export class TaxReportService {
       };
     });
 
+    const categoryMap = new Map<string, TaxCategorySummaryRow>();
+    let unclassifiedCount = 0;
+    let totTaxableTurnover = 0;
+
+    const addLineSnapshot = (
+      code: string | null | undefined,
+      name: string | null | undefined,
+      netVal: number,
+      taxVal: number,
+      grossVal: number,
+      needsReview: boolean,
+      sign = 1,
+    ) => {
+      if (needsReview) {
+        unclassifiedCount += 1;
+      }
+      const key = code ?? 'NOT_CLASSIFIED';
+      const label =
+        code === null || code === undefined
+          ? 'Not classified'
+          : (name ?? code);
+      const existing = categoryMap.get(key) ?? {
+        categoryCode: key,
+        categoryName: label,
+        lineCount: 0,
+        netAmount: 0,
+        taxAmount: 0,
+        grossAmount: 0,
+      };
+      existing.lineCount += 1;
+      existing.netAmount = round2(existing.netAmount + sign * netVal);
+      existing.taxAmount = round2(existing.taxAmount + sign * taxVal);
+      existing.grossAmount = round2(existing.grossAmount + sign * grossVal);
+      categoryMap.set(key, existing);
+
+      totTaxableTurnover += sign * netVal;
+    };
+
+    for (const line of invoiceLines) {
+      const isCreditNote = Boolean(line.invoice?.kraCreditNoteNo);
+      const rawGross = Number(line.total ?? 0);
+      const sign = isCreditNote && rawGross > 0 ? -1 : 1;
+      const gross = rawGross;
+      const tax = Number(line.taxAmount ?? 0);
+      const net =
+        line.netAmount !== null && line.netAmount !== undefined
+          ? Number(line.netAmount)
+          : round2(gross - tax);
+      addLineSnapshot(
+        line.taxCategoryCode,
+        line.taxCategoryName,
+        net,
+        tax,
+        gross,
+        Boolean(line.needsReview),
+        sign,
+      );
+    }
+
+    for (const tx of saleTxs) {
+      const gross = Number(tx.grossAmount ?? 0);
+      const tax = Number(tx.taxAmount ?? 0);
+      const net =
+        tx.netAmount !== null && tx.netAmount !== undefined
+          ? Number(tx.netAmount)
+          : round2(gross - tax);
+      addLineSnapshot(
+        tx.taxCategoryCode,
+        tx.taxCategoryName,
+        net,
+        tax,
+        gross,
+        Boolean(tx.needsReview),
+      );
+    }
+
+    for (const item of tableOrderItems) {
+      const fallbackGross = round2(
+        Number(item.quantity ?? 0) * Number(item.unitPrice ?? 0),
+      );
+      const gross = Number(item.grossAmount ?? fallbackGross);
+      const tax = Number(item.taxAmount ?? 0);
+      const net =
+        item.netAmount !== null && item.netAmount !== undefined
+          ? Number(item.netAmount)
+          : round2(gross - tax);
+      addLineSnapshot(
+        item.taxCategoryCode,
+        item.taxCategoryName,
+        net,
+        tax,
+        gross,
+        Boolean(item.needsReview),
+      );
+    }
+
+    const byCategory = Array.from(categoryMap.values()).sort((a, b) =>
+      a.categoryCode.localeCompare(b.categoryCode),
+    );
+    const vatRegistered = Boolean(registration?.vatRegistered);
+    const turnoverTaxRegistered = Boolean(registration?.turnoverTaxRegistered);
+    const exportBlocked = vatRegistered && unclassifiedCount > 0;
+    const exportBlockedReason = exportBlocked
+      ? `${unclassifiedCount} sale line(s) in this period still need tax category review before VAT summary export.`
+      : null;
+
+    let estimatedTot: EstimatedTotSummary | null = null;
+    if (turnoverTaxRegistered) {
+      const taxableTurnover = round2(Math.max(0, totTaxableTurnover));
+      if (verifiedTotCategory) {
+        const totRate = Number(verifiedTotCategory.rate);
+        estimatedTot = {
+          isEstimate: true,
+          label: 'Estimated TOT (not a filing)',
+          taxableTurnover,
+          rate: totRate,
+          estimatedTax: round2(taxableTurnover * totRate),
+          dueDateDescription: 'Due on or before the 20th of the following month',
+        };
+      } else {
+        estimatedTot = {
+          isEstimate: true,
+          label: 'Estimated TOT (not a filing)',
+          taxableTurnover,
+          rate: null,
+          estimatedTax: null,
+          dueDateDescription: 'Due on or before the 20th of the following month',
+          note: 'No verified TOT rate found in tax catalogue.',
+        };
+      }
+    }
+
     return {
       registration: registration
         ? {
             status: registration.status,
             canFileLive: isEtimsProductionActive(registration.status),
+            vatRegistered,
+            turnoverTaxRegistered,
+            etimsMode: registration.etimsMode,
           }
         : null,
       period,
@@ -137,8 +370,33 @@ export class TaxReportService {
         grossAmount: round2(summary.grossAmount),
         pendingTaxAmount: round2(summary.pendingTaxAmount),
       },
+      byCategory,
+      unclassifiedCount,
+      exportBlocked,
+      exportBlockedReason,
+      estimatedTot,
       invoices,
       generatedAt: new Date(),
+    };
+  }
+
+  async exportVatSummary(
+    organizationId: string,
+    range?: { from?: string; to?: string },
+  ) {
+    const report = await this.getReport(organizationId, range);
+    if (report.exportBlocked) {
+      throw new BadRequestException(
+        report.exportBlockedReason ??
+          'Resolve unclassified tax lines before exporting the VAT summary.',
+      );
+    }
+    return {
+      period: report.period,
+      byCategory: report.byCategory,
+      summary: report.summary,
+      estimatedTot: report.estimatedTot,
+      generatedAt: report.generatedAt,
     };
   }
 }
@@ -147,9 +405,14 @@ function resolvePeriod(range?: {
   from?: string;
   to?: string;
 }): { from: Date; to: Date; label: string } {
-  const now = new Date();
-  let from = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1));
-  let to = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 1));
+  // Default period bounds in EAT (Africa/Nairobi, UTC+3).
+  const eatOffsetMs = 3 * 60 * 60 * 1000;
+  const eatNow = new Date(Date.now() + eatOffsetMs);
+  const year = eatNow.getUTCFullYear();
+  const month = eatNow.getUTCMonth();
+
+  let from = new Date(Date.UTC(year, month, 1) - eatOffsetMs);
+  let to = new Date(Date.UTC(year, month + 1, 1) - eatOffsetMs);
 
   if (range?.from) from = parseDate(range.from);
   if (range?.to) to = parseDate(range.to);
@@ -163,8 +426,13 @@ function resolvePeriod(range?: {
     to,
     label: `${from.toLocaleString('en-KE', {
       month: 'long',
-      timeZone: 'UTC',
-    })} ${from.getUTCFullYear()}`,
+      timeZone: 'Africa/Nairobi',
+    })} ${Number(
+      from.toLocaleString('en-KE', {
+        year: 'numeric',
+        timeZone: 'Africa/Nairobi',
+      }),
+    )}`,
   };
 }
 

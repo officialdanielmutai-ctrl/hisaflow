@@ -151,9 +151,9 @@ Fully scoped already as **Phase F** in `hisaflow-paywall.md` (read-only payment/
 | Module | Layer | Status | Notes |
 |---|---|---|---|
 | Open Questions 1–4 | Decision | ☐ Not started | Blocks all modules below |
-| 2. RBAC & Audit Log | Data model | ☐ Not started | Foundation — build first |
+| 2. RBAC & Audt Log | Data model | ☐ Not started | Foundation — build first |
 | 2. RBAC & Audit Log | API | ☐ Not started | |
-| 2. RBAC & Audit Log | Frontend | ☐ Not started | |
+| 2. RBAC & Auditi Log | Frontend | ☐ Not started | |
 | 4. Account Management | API | ☐ Not started | Freeze/unfreeze via Clerk `banUser`/unban |
 | 4. Account Management | Frontend | ☐ Not started | |
 | 5. AI Providers — Option A | Frontend | ☐ Not started | Deep-link to LiteLLM `/ui` |

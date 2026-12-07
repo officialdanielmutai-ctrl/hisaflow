@@ -17,7 +17,13 @@ import { TaxAggregationController } from './tax-aggregation.controller';
 import { TaxAggregationService } from './tax-aggregation.service';
 import { VscuClient } from './vscu/vscu.client';
 import { TaxCatalogueController } from './tax-catalogue.controller';
+import { TaxPublicCatalogueController } from './tax-public-catalogue.controller';
 import { TaxCatalogueService } from './tax-catalogue.service';
+import { TaxResolutionService } from './tax-resolution.service';
+import { TaxClassificationService } from './tax-classification.service';
+import { EtimsLiteController } from './etims-lite.controller';
+import { EtimsLiteService } from './etims-lite.service';
+import { TaxCatalogueReviewJob } from './tax-catalogue-review.job';
 
 /**
  * Tax system (KRA eTIMS).
@@ -32,11 +38,13 @@ import { TaxCatalogueService } from './tax-catalogue.service';
   imports: [NotificationsModule, AdminModule],
   controllers: [
     TaxCatalogueController,
+    TaxPublicCatalogueController,
     TaxRegistrationController,
     TaxSyncController,
     TaxReportController,
     TaxReconciliationController,
     TaxAggregationController,
+    EtimsLiteController,
   ],
   providers: [
     TaxRegistrationService,
@@ -50,7 +58,19 @@ import { TaxCatalogueService } from './tax-catalogue.service';
     TaxReconciliationJob,
     TaxAggregationService,
     TaxCatalogueService,
+    TaxResolutionService,
+    TaxClassificationService,
+    EtimsLiteService,
+    TaxCatalogueReviewJob,
   ],
-  exports: [TaxRegistrationService, InvoiceTaxService, TaxSyncService],
+  exports: [
+    TaxRegistrationService,
+    InvoiceTaxService,
+    TaxSyncService,
+    TaxResolutionService,
+    TaxClassificationService,
+    EtimsLiteService,
+    TaxCatalogueReviewJob,
+  ],
 })
 export class TaxModule {}

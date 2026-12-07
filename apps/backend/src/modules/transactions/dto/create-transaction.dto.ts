@@ -43,4 +43,12 @@ export class CreateTransactionDto {
   @IsOptional()
   @IsString()
   creditNotes?: string;
+
+  @IsOptional()
+  @IsString()
+  taxCategoryId?: string;
+
+  @IsOptional()
+  @IsBoolean()
+  pricesIncludeTax?: boolean;
 }

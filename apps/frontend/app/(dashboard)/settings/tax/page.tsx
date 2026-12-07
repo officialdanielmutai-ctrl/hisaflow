@@ -17,10 +17,12 @@ import { useMyOrganization } from '@/hooks/useMyOrganization';
 import { useRole } from '@/hooks/useRole';
 import {
   getTaxRegistration,
+  listPublicTaxCategories,
   recordKraOutcome,
   saveTaxRegistration,
   submitTaxRegistration,
   type EtimsIntegrationType,
+  type EtimsMode,
   type TaxRegistrationStatus,
 } from '@/services/tax.service';
 import {
@@ -80,6 +82,10 @@ export default function TaxSettingsPage() {
   const [kraPin, setKraPin] = useState('');
   const [vatRegistered, setVatRegistered] = useState(false);
   const [turnoverTaxRegistered, setTurnoverTaxRegistered] = useState(false);
+  const [etimsMode, setEtimsMode] = useState<EtimsMode>('NONE');
+  const [branchId, setBranchId] = useState('00');
+  const [pricesIncludeTax, setPricesIncludeTax] = useState(true);
+  const [defaultTaxCategoryId, setDefaultTaxCategoryId] = useState<string>('');
   const [integrationType, setIntegrationType] =
     useState<EtimsIntegrationType>('VSCU');
   const [commitmentAck, setCommitmentAck] = useState(false);
@@ -90,10 +96,23 @@ export default function TaxSettingsPage() {
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
+  const { data: categories } = useSWR(
+    organizationId ? ['tax-public-categories', organizationId] : null,
+    async () => {
+      const token = await getToken();
+      if (!token) return [];
+      return listPublicTaxCategories(token, organizationId as string);
+    },
+  );
+
   useEffect(() => {
     if (registration?.kraPin) setKraPin(registration.kraPin);
     setVatRegistered(registration?.vatRegistered ?? false);
     setTurnoverTaxRegistered(registration?.turnoverTaxRegistered ?? false);
+    if (registration?.etimsMode) setEtimsMode(registration.etimsMode);
+    if (registration?.branchId) setBranchId(registration.branchId);
+    setPricesIncludeTax(registration?.pricesIncludeTax ?? true);
+    setDefaultTaxCategoryId(registration?.defaultTaxCategoryId ?? '');
     if (registration?.integrationType) {
       setIntegrationType(registration.integrationType);
     }
@@ -101,6 +120,10 @@ export default function TaxSettingsPage() {
     registration?.kraPin,
     registration?.vatRegistered,
     registration?.turnoverTaxRegistered,
+    registration?.etimsMode,
+    registration?.branchId,
+    registration?.pricesIncludeTax,
+    registration?.defaultTaxCategoryId,
     registration?.integrationType,
   ]);
 
@@ -126,6 +149,10 @@ export default function TaxSettingsPage() {
         integrationType,
         vatRegistered,
         turnoverTaxRegistered,
+        etimsMode,
+        branchId: branchId.trim() || '00',
+        pricesIncludeTax,
+        defaultTaxCategoryId: defaultTaxCategoryId || null,
       });
       setNotice('Tax profile saved.');
       await mutate();
@@ -342,16 +369,25 @@ export default function TaxSettingsPage() {
                     <span>
                       <span className="font-medium">Turnover Tax (TOT) registered</span>
                       <span className="mt-0.5 block text-xs text-[var(--color-text-secondary)]">
-                        This records your registration only. HisaFlow does not
-                        yet calculate the monthly TOT estimate or file returns.
+                        HisaFlow shows a monthly Estimated TOT summary (due on
+                        or before the 20th of the following month). HisaFlow
+                        does not file TOT returns automatically.
                       </span>
                     </span>
                   </label>
-                  {vatRegistered && !registration?.defaultTaxCategoryId && (
+                  {vatRegistered && !defaultTaxCategoryId && (
                     <p className="rounded-lg bg-[var(--color-status-warning)]/10 p-3 text-xs text-[var(--color-text-primary)]">
                       No default VAT category is assigned. VAT invoice creation
                       will be blocked until a verified, effective catalogue
                       category is configured.
+                    </p>
+                  )}
+                  {etimsMode === 'LITE' && vatRegistered && (
+                    <p className="rounded-lg bg-[var(--color-status-warning)]/10 p-3 text-xs text-[var(--color-text-primary)]">
+                      eTIMS Lite is designed for KRA&apos;s USSD/eCitizen flow.
+                      Because you are VAT-registered, you will need to enter
+                      each KRA receipt/invoice number manually in the eTIMS Lite
+                      helper after issuing on KRA.
                     </p>
                   )}
                   {!vatRegistered && !turnoverTaxRegistered && (
@@ -361,6 +397,61 @@ export default function TaxSettingsPage() {
                     </p>
                   )}
                 </fieldset>
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <label className="text-sm">
+                    <span className="text-xs font-medium text-[var(--color-text-muted)]">
+                      eTIMS mode
+                    </span>
+                    <select
+                      value={etimsMode}
+                      onChange={(e) => setEtimsMode(e.target.value as EtimsMode)}
+                      className="mt-1 h-11 w-full rounded-xl border border-[var(--color-border)] bg-[var(--color-bg-base)] px-3 text-sm outline-none focus:border-[var(--color-accent)]"
+                    >
+                      <option value="NONE">None (no eTIMS yet)</option>
+                      <option value="LITE">eTIMS Lite (USSD *222*5# / eCitizen helper)</option>
+                      <option value="VSCU_INTEGRATED">VSCU Integrated (automatic sync)</option>
+                    </select>
+                  </label>
+                  <label className="text-sm">
+                    <span className="text-xs font-medium text-[var(--color-text-muted)]">
+                      KRA Branch ID (bhfId)
+                    </span>
+                    <input
+                      value={branchId}
+                      onChange={(e) => setBranchId(e.target.value)}
+                      placeholder="00"
+                      maxLength={10}
+                      className="mt-1 h-11 w-full rounded-xl border border-[var(--color-border)] bg-[var(--color-bg-base)] px-3 text-sm outline-none focus:border-[var(--color-accent)]"
+                    />
+                  </label>
+                  <label className="text-sm">
+                    <span className="text-xs font-medium text-[var(--color-text-muted)]">
+                      Default VAT category
+                    </span>
+                    <select
+                      value={defaultTaxCategoryId}
+                      onChange={(e) => setDefaultTaxCategoryId(e.target.value)}
+                      className="mt-1 h-11 w-full rounded-xl border border-[var(--color-border)] bg-[var(--color-bg-base)] px-3 text-sm outline-none focus:border-[var(--color-accent)]"
+                    >
+                      <option value="">None selected</option>
+                      {(categories ?? [])
+                        .filter((c) => c.kind !== 'TOT')
+                        .map((cat) => (
+                          <option key={cat.id} value={cat.id}>
+                            {cat.code} — {cat.name} ({Math.round(Number(cat.rate) * 100)}%)
+                          </option>
+                        ))}
+                    </select>
+                  </label>
+                  <label className="flex items-center gap-2 pt-5 text-sm">
+                    <input
+                      type="checkbox"
+                      checked={pricesIncludeTax}
+                      onChange={(e) => setPricesIncludeTax(e.target.checked)}
+                    />
+                    <span>Prices include tax by default</span>
+                  </label>
+                </div>
                 <div className="grid gap-3 sm:grid-cols-2">
                   <label className="text-sm">
                     <span className="text-xs font-medium text-[var(--color-text-muted)]">

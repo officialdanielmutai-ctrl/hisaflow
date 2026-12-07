@@ -70,4 +70,28 @@ export class UpdateVariantDto {
   @IsOptional()
   @IsString()
   batchNumber?: string;
+
+  @IsOptional()
+  @IsString()
+  taxCategoryId?: string | null;
+
+  @IsOptional()
+  @IsString()
+  itemClassificationCode?: string | null;
+
+  @IsOptional()
+  @IsString()
+  packagingUnitCode?: string | null;
+
+  @IsOptional()
+  @IsString()
+  quantityUnitCode?: string | null;
+
+  @IsOptional()
+  @IsString()
+  originCountry?: string | null;
+
+  @IsOptional()
+  @IsString()
+  productType?: string | null;
 }

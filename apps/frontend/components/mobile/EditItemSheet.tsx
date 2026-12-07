@@ -9,6 +9,7 @@ import { useMyOrganization } from '@/hooks/useMyOrganization';
 import { useRole } from '@/hooks/useRole';
 import { ReceiveBatchSheet } from '@/components/chemist/ReceiveBatchSheet';
 import { TieredPricingSheet } from '@/components/wholesale/TieredPricingSheet';
+import { TaxCategoryField } from '@/components/tax/TaxCategoryField';
 
 interface EditItemSheetProps {
   item: InventoryItem | null;
@@ -31,6 +32,8 @@ export default function EditItemSheet({ item, open, onOpenChange, onSuccess }: E
   const [reorderThreshold, setReorderThreshold] = useState('');
   const [costPrice, setCostPrice] = useState('');
   const [sellingPrice, setSellingPrice] = useState('');
+  const [taxCategoryId, setTaxCategoryId] = useState<string | undefined>(undefined);
+  const [itemClassificationCode, setItemClassificationCode] = useState<string | undefined>(undefined);
 
   const [packaging, setPackaging] = useState<{name: string, containsQty: number}[]>([]);
 
@@ -47,6 +50,8 @@ export default function EditItemSheet({ item, open, onOpenChange, onSuccess }: E
     setReorderThreshold(String(item.reorderThreshold));
     setCostPrice(item.costPrice != null ? String(item.costPrice) : '');
     setSellingPrice(item.sellingPrice != null ? String(item.sellingPrice) : '');
+    setTaxCategoryId(item.taxCategoryId ?? undefined);
+    setItemClassificationCode(item.itemClassificationCode ?? undefined);
     
     if (item.packaging && item.packaging.length > 0) {
       const sortedPacks = [...item.packaging].sort((a, b) => a.quantityPerUnit - b.quantityPerUnit);
@@ -148,6 +153,8 @@ export default function EditItemSheet({ item, open, onOpenChange, onSuccess }: E
       if (!isStaff) {
         if (costPrice !== '') payload.costPrice = parseFloat(costPrice);
         if (sellingPrice !== '') payload.sellingPrice = parseFloat(sellingPrice);
+        payload.taxCategoryId = taxCategoryId ?? null;
+        payload.itemClassificationCode = itemClassificationCode ?? null;
       }
 
       // Variants are updated via a dedicated endpoint: PATCH /inventory/variants/:variantId
@@ -263,6 +270,16 @@ export default function EditItemSheet({ item, open, onOpenChange, onSuccess }: E
                   <p className="mt-2 text-xs text-red-500 font-medium">⚠ Selling price should be higher than cost price</p>
                 )}
               </div>
+            )}
+
+            {!isStaff && (
+              <TaxCategoryField
+                itemName={name || item.name}
+                taxCategoryId={taxCategoryId}
+                itemClassificationCode={itemClassificationCode}
+                onChangeTaxCategoryId={setTaxCategoryId}
+                onChangeItemClassificationCode={setItemClassificationCode}
+              />
             )}
 
             <div className="grid grid-cols-2 gap-3">

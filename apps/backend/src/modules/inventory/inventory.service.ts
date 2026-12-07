@@ -448,6 +448,12 @@ export class InventoryService {
               barcode: v.barcode,
               expiryDate: this.parseExpiryDate(v.expiryDate),
               batchNumber: v.batchNumber,
+              taxCategoryId: v.taxCategoryId,
+              itemClassificationCode: v.itemClassificationCode,
+              packagingUnitCode: v.packagingUnitCode,
+              quantityUnitCode: v.quantityUnitCode,
+              originCountry: v.originCountry,
+              productType: v.productType,
               status,
               isComposite: v.isComposite || false,
               recipeLines: {
@@ -535,6 +541,12 @@ export class InventoryService {
             barcode: v.barcode,
             expiryDate: this.parseExpiryDate(v.expiryDate),
             batchNumber: v.batchNumber,
+            taxCategoryId: v.taxCategoryId,
+            itemClassificationCode: v.itemClassificationCode,
+            packagingUnitCode: v.packagingUnitCode,
+            quantityUnitCode: v.quantityUnitCode,
+            originCountry: v.originCountry,
+            productType: v.productType,
             isComposite: v.isComposite || false,
             recipeLines: {
               create:
@@ -700,6 +712,12 @@ export class InventoryService {
         barcode: dto.barcode,
         expiryDate: dto.expiryDate === undefined ? undefined : this.parseExpiryDate(dto.expiryDate),
         batchNumber: dto.batchNumber,
+        taxCategoryId: dto.taxCategoryId,
+        itemClassificationCode: dto.itemClassificationCode,
+        packagingUnitCode: dto.packagingUnitCode,
+        quantityUnitCode: dto.quantityUnitCode,
+        originCountry: dto.originCountry,
+        productType: dto.productType,
         status,
         ...(dto.packaging && {
           packaging: {

@@ -163,13 +163,13 @@ Anything uncertain is recorded as such, with the question for the owner, not giv
 
 | Phase | Scope | Done when | Status |
 |---|---|---|---|
-| 0 | Discovery and research appendix | Doc reviewed, no code changes | Existing; decisions and implementation facts reconciled in discovery doc |
-| A | Organisation tax profile; catalogue tables; EtimsTaxTypeMap seeded from the OSCU spec | Schema merged additively, catalogue editable by staff, mappings cited | In progress; profile API fields wired, catalogue workflow and cited verified mappings pending |
-| B | Resolution service; product master fields; suggestions | Unit tests pass for precedence, dates, regime, rounding | Not started |
-| C | Line snapshots; tax summaries by category; data-integrity reconciliation | Reconciliation tests pass; history immutable | Not started |
-| D | Frontend: settings, forms, sale screens, reports | Numbers match the server for every preset and range | Not started |
-| E | eTIMS Lite export + helper UI + issued tracking; field map doc | Field order verified against a real Lite run; exports pass format tests | Not started |
-| F | Staff catalogue screen, reminders, health view | Unverified or expired rows are visible and block use as configured | Not started |
+| 0 | Discovery and research appendix | Doc reviewed, no code changes | ☑ Done — `docs/tax-features-discovery.md` delivered, conflicts flagged, owner decisions recorded (§10) |
+| A | Organisation tax profile; catalogue tables; EtimsTaxTypeMap seeded from the OSCU spec | Schema merged additively, catalogue editable by staff, mappings cited | ☑ Done — `TaxCatalogueService`/`Controller` (`TaxRule` CRUD, `EtimsTaxTypeMap` OSCU draft seed, `ItemClassification` loader, health view) verified |
+| B | Resolution service; product master fields; suggestions | Unit tests pass for precedence, dates, regime, rounding | ☑ Done — Master tax fields added across `Product`, `InventoryItem`, `Room`, `ServicePlan`, `FeeStructure`; `TaxResolutionService`, `TaxClassificationService`, and `TaxPublicCatalogueController` implemented & tested |
+| C | Line snapshots; tax summaries by category; data-integrity reconciliation | Reconciliation tests pass; history immutable | ☑ Done — `TransactionsService` & `TableOrdersService` write line snapshots; `TaxReportService` computes EAT bounds, `byCategory`, `estimatedTot`, and VAT export blocker |
+| D | Frontend: settings, forms, sale screens, reports | Numbers match the server for every preset and range | ☑ Done — `/settings/tax` (`etimsMode`, `branchId`, `pricesIncludeTax`, `defaultTaxCategoryId`, Lite+VAT warning), `TaxCategoryField` in `AddItemSheet`/`EditItemSheet`, `/tax/classify`, and `/tax` report breakdowns |
+| E | eTIMS Lite export + helper UI + issued tracking; field map doc | Field order verified against a real Lite run; exports pass format tests | ◐ In progress — `docs/etims-lite-field-map.md`, `EtimsLiteService`/`Controller`, unit tests, and `/tax/etims-lite` mobile helper implemented; real Lite walkthrough screenshots remain external dependency (§10) |
+| F | Staff catalogue screen, reminders, health view | Unverified or expired rows are visible and block use as configured | ☑ Done — `TaxCatalogueReviewJob` (quarterly, June 15, July 1) and `apps/admin/app/tax-catalogue/page.tsx` implemented |
 
 ---
 

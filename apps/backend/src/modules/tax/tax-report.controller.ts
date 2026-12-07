@@ -23,4 +23,14 @@ export class TaxReportController {
   ) {
     return this.report.getReport(organizationId, { from, to });
   }
+
+  @Roles(AppRole.OWNER, AppRole.MANAGER)
+  @Get('report/export')
+  exportVatSummary(
+    @OrgContext() organizationId: string,
+    @Query('from') from?: string,
+    @Query('to') to?: string,
+  ) {
+    return this.report.exportVatSummary(organizationId, { from, to });
+  }
 }

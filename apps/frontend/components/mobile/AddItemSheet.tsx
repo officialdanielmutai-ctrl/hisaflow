@@ -10,6 +10,7 @@ import { Plus, Trash2, ScanLine, CheckCircle2, Sparkles } from 'lucide-react';
 import LabelCaptureSheet from '@/components/system/LabelCaptureSheet';
 import BarcodeScannerSheet from '@/components/system/BarcodeScannerSheet';
 import { matchInventoryProduct } from '@/lib/inventory-matching';
+import { TaxCategoryField } from '@/components/tax/TaxCategoryField';
 
 import {
   createInventoryItem,
@@ -30,6 +31,8 @@ interface UIVariant {
   barcode?: string;
   expiryDate?: string;
   batchNumber?: string;
+  taxCategoryId?: string;
+  itemClassificationCode?: string;
   packaging: {
     name: string;
     containsQty: number;
@@ -349,6 +352,8 @@ export default function AddItemSheet({
             barcode: v.barcode || undefined,
             expiryDate: v.expiryDate || undefined,
             batchNumber: v.batchNumber || undefined,
+            taxCategoryId: v.taxCategoryId || undefined,
+            itemClassificationCode: v.itemClassificationCode || undefined,
             catalogSource: vIdx === 0 && usedOcrSource ? 'OCR' : undefined,
             packaging: mappedPackaging,
             isComposite: v.isComposite,
@@ -635,6 +640,23 @@ export default function AddItemSheet({
                     </>
                   )}
                 </div>
+
+                {!isStaff && (
+                  <div className="mt-3">
+                    <TaxCategoryField
+                      itemName={variant.name || name}
+                      itemCategory={category || undefined}
+                      taxCategoryId={variant.taxCategoryId}
+                      itemClassificationCode={variant.itemClassificationCode}
+                      onChangeTaxCategoryId={(val) =>
+                        handleUpdateVariant(vIdx, 'taxCategoryId', val)
+                      }
+                      onChangeItemClassificationCode={(val) =>
+                        handleUpdateVariant(vIdx, 'itemClassificationCode', val)
+                      }
+                    />
+                  </div>
+                )}
 
                 {/* Packaging for this variant */}
                 <div className="mt-4 pt-4 border-t border-[var(--color-border)]">

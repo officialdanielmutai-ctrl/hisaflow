@@ -1,11 +1,15 @@
-import { Injectable, BadRequestException } from '@nestjs/common';
+import { Injectable, BadRequestException, Optional } from '@nestjs/common';
 import { PrismaService } from '../../infrastructure/prisma.service';
 import { TransactionType } from '@prisma/client';
 import { CreateTableOrderDto, AddOrderItemDto } from './dto/create-table-order.dto';
+import { TaxResolutionService } from '../tax/tax-resolution.service';
 
 @Injectable()
 export class TableOrdersService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    @Optional() private readonly taxResolution?: TaxResolutionService,
+  ) {}
 
   async create(dto: CreateTableOrderDto, orgId: string) {
     return this.prisma.db.tableOrder.create({
@@ -167,6 +171,33 @@ export class TableOrdersService {
             source: 'manual',
           },
         });
+      }
+
+      if (this.taxResolution && tx.tableOrderItem?.update) {
+        for (const tableItem of order.items) {
+          const snap = await this.taxResolution.resolveOrRequireCategory(orgId, {
+            inventoryItemId: tableItem.itemId,
+            itemName: tableItem.item?.name ?? null,
+            explicitTaxCategoryId: tableItem.taxCategoryId ?? null,
+            quantity: Number(tableItem.quantity),
+            unitPrice: Number(tableItem.unitPrice),
+          });
+          await tx.tableOrderItem.update({
+            where: { id: tableItem.id },
+            data: {
+              netAmount: snap.netAmount,
+              taxAmount: snap.taxAmount,
+              grossAmount: snap.grossAmount,
+              taxRate: snap.rate,
+              taxCategoryId: snap.categoryId,
+              taxCategoryCode: snap.categoryCode,
+              taxCategoryName: snap.categoryName,
+              taxRuleId: snap.taxRuleId,
+              taxRuleReason: snap.reasonText,
+              needsReview: snap.needsReview,
+            },
+          });
+        }
       }
 
       return tx.tableOrder.update({

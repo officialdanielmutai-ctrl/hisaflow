@@ -1,8 +1,10 @@
-import { Injectable, BadRequestException } from '@nestjs/common';
+import { Injectable, BadRequestException, Optional } from '@nestjs/common';
 import { PrismaService } from '../../infrastructure/prisma.service';
 import { CreateTransactionDto, TransactionTypeDto } from './dto/create-transaction.dto';
 import { AlertsService } from '../alerts/alerts.service';
 import { CreditService } from '../finance/credit.service';
+import { TaxResolutionService } from '../tax/tax-resolution.service';
+import { KraLiteStatus } from '@prisma/client';
 
 export interface TransactionWithItem {
   id: string;
@@ -23,7 +25,54 @@ export class TransactionsService {
     private readonly prisma: PrismaService,
     private readonly alertsService: AlertsService,
     private readonly creditService: CreditService,
+    @Optional() private readonly taxResolution?: TaxResolutionService,
   ) {}
+
+  private async resolveSaleTaxSnapshot(
+    organizationId: string,
+    product: {
+      id: string;
+      name: string;
+      category?: string | null;
+      organization?: { businessType?: string | null } | null;
+    },
+    dto: CreateTransactionDto,
+    unitPrice: number,
+  ) {
+    if (dto.type !== TransactionTypeDto.SALE || !this.taxResolution) {
+      return {};
+    }
+    const [resolved, registration] = await Promise.all([
+      this.taxResolution.resolveOrRequireCategory(organizationId, {
+        inventoryItemId: product.id,
+        itemName: product.name,
+        itemCategory: product.category ?? null,
+        vertical: product.organization?.businessType ?? null,
+        explicitTaxCategoryId: dto.taxCategoryId ?? null,
+        quantity: dto.quantity,
+        unitPrice,
+        pricesIncludeTax: dto.pricesIncludeTax,
+      }),
+      this.prisma.db.taxRegistration?.findUnique({
+        where: { organizationId },
+        select: { etimsMode: true },
+      }) ?? Promise.resolve(null),
+    ]);
+
+    return {
+      netAmount: resolved.netAmount,
+      taxAmount: resolved.taxAmount,
+      grossAmount: resolved.grossAmount,
+      taxRate: resolved.rate,
+      taxCategoryId: resolved.categoryId,
+      taxCategoryCode: resolved.categoryCode,
+      taxCategoryName: resolved.categoryName,
+      taxRuleId: resolved.taxRuleId,
+      taxRuleReason: resolved.reasonText,
+      needsReview: resolved.needsReview,
+      kraStatus: registration?.etimsMode === 'LITE' ? KraLiteStatus.PENDING_KRA : null,
+    };
+  }
 
   async create(
     dto: CreateTransactionDto,
@@ -108,7 +157,13 @@ export class TransactionsService {
       
       const sellingPrice = appliedTierPrice ?? Number(product.sellingPrice ?? 0);
       const amountTotal = sellingPrice > 0 ? sellingPrice * dto.quantity : 0;
-      
+      const taxSnapshot = await this.resolveSaleTaxSnapshot(
+        organizationId,
+        product,
+        dto,
+        sellingPrice,
+      );
+
       const txRecord = await this.prisma.db.inventoryTransaction.create({
         data: {
           organizationId,
@@ -128,6 +183,7 @@ export class TransactionsService {
             unitPrice: sellingPrice,
             amountTotal,
           },
+          ...taxSnapshot,
         },
       });
 
@@ -184,6 +240,14 @@ export class TransactionsService {
       }
     }
 
+    const standardUnitPrice = appliedTierPrice ?? Number(product.sellingPrice ?? 0);
+    const standardTaxSnapshot = await this.resolveSaleTaxSnapshot(
+      organizationId,
+      product,
+      dto,
+      standardUnitPrice,
+    );
+
     const txRecordData = {
       organizationId,
       itemId: dto.itemId,
@@ -196,6 +260,7 @@ export class TransactionsService {
       source: dto.isCredit ? 'credit' : 'manual',
       clientName: dto.clientName ?? null,
       metadata: appliedTierPrice ? { ...dto.metadata, appliedTierPrice } : (dto.metadata ?? undefined),
+      ...standardTaxSnapshot,
     };
 
     const [, txRecord] = await this.prisma.db.$transaction([

@@ -3,9 +3,10 @@ import { TransactionsController } from './transactions.controller';
 import { TransactionsService } from './transactions.service';
 import { AlertsModule } from '../alerts/alerts.module';
 import { FinanceModule } from '../finance/finance.module';
+import { TaxModule } from '../tax/tax.module';
 
 @Module({
-  imports: [AlertsModule, FinanceModule],
+  imports: [AlertsModule, FinanceModule, TaxModule],
   controllers: [TransactionsController],
   providers: [TransactionsService],
   exports: [TransactionsService],

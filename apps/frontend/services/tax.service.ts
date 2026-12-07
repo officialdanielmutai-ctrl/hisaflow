@@ -54,6 +54,10 @@ export function saveTaxRegistration(
     integrationType?: EtimsIntegrationType;
     vatRegistered?: boolean;
     turnoverTaxRegistered?: boolean;
+    etimsMode?: EtimsMode;
+    branchId?: string;
+    pricesIncludeTax?: boolean;
+    defaultTaxCategoryId?: string | null;
   },
 ): Promise<TaxRegistrationView> {
   return apiPut<TaxRegistrationView>(
@@ -131,12 +135,213 @@ export interface TaxReportSummary {
   pendingTaxAmount: number;
 }
 
+export interface TaxCategorySummaryRow {
+  categoryCode: string;
+  categoryName: string;
+  lineCount: number;
+  netAmount: number;
+  taxAmount: number;
+  grossAmount: number;
+}
+
+export interface EstimatedTotSummary {
+  isEstimate: true;
+  label: string;
+  taxableTurnover: number;
+  rate: number | null;
+  estimatedTax: number | null;
+  dueDateDescription: string;
+  note?: string;
+}
+
 export interface TaxReportView {
-  registration: { status: TaxRegistrationStatus; canFileLive: boolean } | null;
+  registration: {
+    status: TaxRegistrationStatus;
+    canFileLive: boolean;
+    vatRegistered?: boolean;
+    turnoverTaxRegistered?: boolean;
+    etimsMode?: EtimsMode;
+  } | null;
   period: { from: string; to: string; label: string };
   summary: TaxReportSummary;
+  byCategory?: TaxCategorySummaryRow[];
+  unclassifiedCount?: number;
+  exportBlocked?: boolean;
+  exportBlockedReason?: string | null;
+  estimatedTot?: EstimatedTotSummary | null;
   invoices: TaxReportInvoice[];
   generatedAt: string;
+}
+
+export interface PublicTaxCategory {
+  id: string;
+  code: string;
+  name: string;
+  kind: string;
+  rate: string | number;
+  legalReference: string;
+}
+
+export interface PublicItemClassification {
+  code: string;
+  name: string;
+  description?: string | null;
+}
+
+export interface TaxClassificationSuggestion {
+  categoryId: string | null;
+  categoryCode: string | null;
+  categoryName: string | null;
+  rate: string | number;
+  source: string;
+  needsReview: boolean;
+  reasonText: string;
+}
+
+export interface NeedsReviewLine {
+  sourceType: 'inventory_transaction' | 'invoice_line' | 'table_order_item';
+  id: string;
+  itemName: string;
+  date: string;
+  grossAmount: number;
+  taxCategoryCode: string | null;
+  taxRuleReason: string | null;
+}
+
+export function listPublicTaxCategories(
+  token: string,
+  organizationId: string,
+): Promise<PublicTaxCategory[]> {
+  return apiGet<PublicTaxCategory[]>(
+    '/tax/catalogue/categories',
+    token,
+    organizationId,
+  );
+}
+
+export function searchItemClassifications(
+  token: string,
+  organizationId: string,
+  q: string,
+): Promise<PublicItemClassification[]> {
+  const params = new URLSearchParams({ q });
+  return apiGet<PublicItemClassification[]>(
+    `/tax/catalogue/classifications?${params.toString()}`,
+    token,
+    organizationId,
+  );
+}
+
+export function suggestItemTaxCategory(
+  token: string,
+  organizationId: string,
+  input: { itemName?: string; itemCategory?: string },
+): Promise<TaxClassificationSuggestion> {
+  return apiPost<TaxClassificationSuggestion>(
+    '/tax/catalogue/suggest',
+    token,
+    organizationId,
+    input,
+  );
+}
+
+export function listNeedsReviewItems(
+  token: string,
+  organizationId: string,
+): Promise<NeedsReviewLine[]> {
+  return apiGet<NeedsReviewLine[]>(
+    '/tax/catalogue/needs-review',
+    token,
+    organizationId,
+  );
+}
+
+export function bulkClassifyTaxItems(
+  token: string,
+  organizationId: string,
+  input: {
+    inventoryItemIds: string[];
+    taxCategoryId: string;
+    itemClassificationCode?: string;
+  },
+): Promise<{ updated: number }> {
+  return apiPost<{ updated: number }>(
+    '/tax/catalogue/bulk-classify',
+    token,
+    organizationId,
+    input,
+  );
+}
+
+export interface EtimsLitePendingSale {
+  saleId: string;
+  sourceType: 'inventory_transaction' | 'invoice';
+  label: string;
+  createdAt: string;
+  grossAmount: string;
+  taxCategoryCode: string;
+}
+
+export interface EtimsLiteSaleExport {
+  saleId: string;
+  sourceType: 'inventory_transaction' | 'invoice';
+  createdAt: string;
+  kraStatus: string | null;
+  kraInvoiceNo: string | null;
+  kraCreditNoteNo: string | null;
+  ussdDialCode: string;
+  ecitizenUrl: string;
+  lines: {
+    itemName: string;
+    quantity: string;
+    unitPrice: string;
+    taxCategoryCode: string;
+    netAmount: string;
+    taxAmount: string;
+    grossAmount: string;
+  }[];
+  totals: {
+    netAmount: string;
+    taxAmount: string;
+    grossAmount: string;
+  };
+}
+
+export function listEtimsLitePending(
+  token: string,
+  organizationId: string,
+): Promise<EtimsLitePendingSale[]> {
+  return apiGet<EtimsLitePendingSale[]>(
+    '/tax/etims-lite/pending',
+    token,
+    organizationId,
+  );
+}
+
+export function getEtimsLiteSaleExport(
+  token: string,
+  organizationId: string,
+  saleId: string,
+): Promise<EtimsLiteSaleExport> {
+  return apiGet<EtimsLiteSaleExport>(
+    `/tax/etims-lite/sales/${encodeURIComponent(saleId)}`,
+    token,
+    organizationId,
+  );
+}
+
+export function markEtimsLiteSaleIssued(
+  token: string,
+  organizationId: string,
+  saleId: string,
+  input: { kraInvoiceNo: string; kraCreditNoteNo?: string },
+): Promise<unknown> {
+  return apiPost(
+    `/tax/etims-lite/sales/${encodeURIComponent(saleId)}/issued`,
+    token,
+    organizationId,
+    input,
+  );
 }
 
 /**

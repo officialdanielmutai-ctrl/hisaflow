@@ -9,6 +9,13 @@ import { PrismaService } from '../../infrastructure/prisma.service';
 import { AdminAuditService } from '../admin/audit/admin-audit.service';
 import { CreateTaxCategoryDto } from './dto/create-tax-category.dto';
 import { UpdateTaxCategoryDto } from './dto/update-tax-category.dto';
+import { CreateTaxRuleDto } from './dto/create-tax-rule.dto';
+import { UpsertEtimsTaxTypeMapDto } from './dto/upsert-etims-tax-type-map.dto';
+import {
+  ItemClassificationSeedInput,
+  loadItemClassifications,
+  seedOscuDraftCatalogue,
+} from './tax-catalogue.seed';
 
 interface TaxCatalogueActor {
   id: string;
@@ -286,5 +293,331 @@ export class TaxCatalogueService {
     if (ageDays >= 180) return 'RED';
     if (ageDays >= 90) return 'AMBER';
     return 'CURRENT';
+  }
+
+  /** Org-facing verified, currently effective tax categories for dropdowns/selectors. */
+  async listVerifiedCategoriesForOrg(asOf = new Date()) {
+    return this.prisma.db.taxCategory.findMany({
+      where: {
+        status: TaxCatalogStatus.VERIFIED,
+        effectiveFrom: { lte: asOf },
+        OR: [{ effectiveTo: null }, { effectiveTo: { gt: asOf } }],
+      },
+      orderBy: [{ kind: 'asc' }, { code: 'asc' }],
+      include: {
+        etimsMappings: {
+          select: { etimsCode: true, description: true, sourceReference: true },
+        },
+      },
+    });
+  }
+
+  async listRules() {
+    return this.prisma.db.taxRule.findMany({
+      orderBy: [{ precedence: 'asc' }, { effectiveFrom: 'desc' }],
+      include: {
+        taxCategory: {
+          select: { id: true, code: true, name: true, kind: true, rate: true, status: true },
+        },
+      },
+    });
+  }
+
+  async createRule(
+    dto: CreateTaxRuleDto,
+    actor: TaxCatalogueActor,
+    context: AuditContext,
+  ) {
+    this.validateEffectiveRange(dto.effectiveFrom, dto.effectiveTo);
+    const category = await this.prisma.db.taxCategory.findUnique({
+      where: { id: dto.taxCategoryId },
+      select: { id: true, code: true },
+    });
+    if (!category) throw new NotFoundException('Target tax category not found');
+
+    return this.prisma.db.$transaction(async (tx) => {
+      const rule = await tx.taxRule.create({
+        data: {
+          taxCategoryId: dto.taxCategoryId,
+          scopeVertical: dto.scopeVertical?.trim() || null,
+          scopeCategory: dto.scopeCategory?.trim() || null,
+          keyword: dto.keyword?.trim() || null,
+          precedence: dto.precedence ?? 100,
+          effectiveFrom: new Date(dto.effectiveFrom),
+          effectiveTo: dto.effectiveTo ? new Date(dto.effectiveTo) : null,
+          legalReference: dto.legalReference?.trim() || null,
+          sourceUrl: dto.sourceUrl?.trim() || null,
+          notes: dto.notes?.trim() || null,
+          status: TaxCatalogStatus.DRAFT,
+          createdById: actor.id,
+          createdByName: actor.name,
+        },
+      });
+
+      await this.audit.write(
+        {
+          adminId: actor.id,
+          actionType: 'tax.rule.create_draft',
+          targetType: 'tax_rule',
+          targetId: rule.id,
+          targetLabel: `${category.code} (${rule.scopeVertical ?? 'ALL'})`,
+          reason: 'Draft tax rule created',
+          metadata: { status: rule.status, precedence: rule.precedence },
+          ...context,
+        },
+        tx,
+      );
+      return rule;
+    });
+  }
+
+  async verifyRule(
+    id: string,
+    reason: string,
+    actor: TaxCatalogueActor,
+    context: AuditContext,
+  ) {
+    return this.prisma.db.$transaction(async (tx) => {
+      const rule = await tx.taxRule.findUnique({ where: { id } });
+      if (!rule) throw new NotFoundException('Tax rule not found');
+      if (rule.status !== TaxCatalogStatus.DRAFT) {
+        throw new ConflictException('Only draft tax rules can be verified');
+      }
+      if (rule.createdById && rule.createdById === actor.id) {
+        throw new BadRequestException(
+          'The draft creator cannot verify their own tax rule',
+        );
+      }
+
+      const verified = await tx.taxRule.update({
+        where: { id },
+        data: {
+          status: TaxCatalogStatus.VERIFIED,
+          verifiedById: actor.id,
+          verifiedByName: actor.name,
+          verifiedAt: new Date(),
+        },
+      });
+
+      await this.audit.write(
+        {
+          adminId: actor.id,
+          actionType: 'tax.rule.verify',
+          targetType: 'tax_rule',
+          targetId: id,
+          targetLabel: `Rule ${id}`,
+          reason,
+          ...context,
+        },
+        tx,
+      );
+      return verified;
+    });
+  }
+
+  async retireRule(
+    id: string,
+    reason: string,
+    actor: TaxCatalogueActor,
+    context: AuditContext,
+  ) {
+    return this.prisma.db.$transaction(async (tx) => {
+      const rule = await tx.taxRule.findUnique({ where: { id } });
+      if (!rule) throw new NotFoundException('Tax rule not found');
+      if (rule.status !== TaxCatalogStatus.VERIFIED) {
+        throw new ConflictException('Only verified tax rules can be retired');
+      }
+
+      const retired = await tx.taxRule.update({
+        where: { id },
+        data: { status: TaxCatalogStatus.RETIRED },
+      });
+
+      await this.audit.write(
+        {
+          adminId: actor.id,
+          actionType: 'tax.rule.retire',
+          targetType: 'tax_rule',
+          targetId: id,
+          targetLabel: `Rule ${id}`,
+          reason,
+          ...context,
+        },
+        tx,
+      );
+      return retired;
+    });
+  }
+
+  async listEtimsMappings() {
+    return this.prisma.db.etimsTaxTypeMap.findMany({
+      orderBy: { etimsCode: 'asc' },
+      include: {
+        taxCategory: {
+          select: { id: true, code: true, name: true, kind: true, rate: true, status: true },
+        },
+      },
+    });
+  }
+
+  async upsertEtimsMapping(
+    dto: UpsertEtimsTaxTypeMapDto,
+    actor: TaxCatalogueActor,
+    context: AuditContext,
+  ) {
+    const category = await this.prisma.db.taxCategory.findUnique({
+      where: { id: dto.taxCategoryId },
+      select: { id: true, code: true },
+    });
+    if (!category) throw new NotFoundException('Tax category not found');
+
+    return this.prisma.db.$transaction(async (tx) => {
+      const mapping = await tx.etimsTaxTypeMap.upsert({
+        where: {
+          taxCategoryId_etimsCode: {
+            taxCategoryId: dto.taxCategoryId,
+            etimsCode: dto.etimsCode,
+          },
+        },
+        update: {
+          description: dto.description.trim(),
+          sourceReference: dto.sourceReference.trim(),
+          sourceUrl: dto.sourceUrl.trim(),
+        },
+        create: {
+          taxCategoryId: dto.taxCategoryId,
+          etimsCode: dto.etimsCode,
+          description: dto.description.trim(),
+          sourceReference: dto.sourceReference.trim(),
+          sourceUrl: dto.sourceUrl.trim(),
+        },
+      });
+
+      await this.audit.write(
+        {
+          adminId: actor.id,
+          actionType: 'tax.etims_map.upsert',
+          targetType: 'etims_tax_type_map',
+          targetId: mapping.id,
+          targetLabel: `${category.code} -> ${dto.etimsCode}`,
+          reason: dto.sourceReference,
+          ...context,
+        },
+        tx,
+      );
+      return mapping;
+    });
+  }
+
+  async seedOscuDrafts(actor: TaxCatalogueActor, context: AuditContext) {
+    const result = await seedOscuDraftCatalogue(this.prisma.db);
+    await this.audit.write({
+      adminId: actor.id,
+      actionType: 'tax.catalogue.seed_oscu_drafts',
+      targetType: 'tax_catalogue',
+      targetLabel: 'OSCU Section 4.1 Draft Seed',
+      reason: 'Seeded draft tax categories and OSCU eTIMS tax-type mappings',
+      metadata: result,
+      ...context,
+    });
+    return result;
+  }
+
+  async importClassifications(
+    items: ItemClassificationSeedInput[],
+    actor: TaxCatalogueActor,
+    context: AuditContext,
+  ) {
+    const result = await loadItemClassifications(this.prisma.db, items);
+    await this.audit.write({
+      adminId: actor.id,
+      actionType: 'tax.classifications.import',
+      targetType: 'item_classification',
+      targetLabel: `${result.imported} item classifications`,
+      reason: 'Imported KRA item classification entries',
+      metadata: result,
+      ...context,
+    });
+    return result;
+  }
+
+  async searchClassifications(query?: string, limit = 25) {
+    const q = query?.trim();
+    const take = Math.min(Math.max(limit, 1), 100);
+    return this.prisma.db.itemClassification.findMany({
+      where: q
+        ? {
+            OR: [
+              { name: { contains: q, mode: 'insensitive' } },
+              { code: { contains: q, mode: 'insensitive' } },
+              { description: { contains: q, mode: 'insensitive' } },
+            ],
+          }
+        : undefined,
+      orderBy: { name: 'asc' },
+      take,
+    });
+  }
+
+  async getHealthView(now = new Date()) {
+    const items = await this.list(now);
+    const summary = {
+      total: items.length,
+      draft: 0,
+      retired: 0,
+      notVerified: 0,
+      current: 0,
+      amber90d: 0,
+      red180d: 0,
+      expired: 0,
+      future: 0,
+    };
+
+    for (const item of items) {
+      switch (item.reviewHealth) {
+        case 'DRAFT':
+          summary.draft += 1;
+          break;
+        case 'RETIRED':
+          summary.retired += 1;
+          break;
+        case 'NOT_VERIFIED':
+          summary.notVerified += 1;
+          break;
+        case 'CURRENT':
+          summary.current += 1;
+          break;
+        case 'AMBER':
+          summary.amber90d += 1;
+          break;
+        case 'RED':
+          summary.red180d += 1;
+          break;
+        case 'EXPIRED':
+          summary.expired += 1;
+          break;
+        case 'FUTURE':
+          summary.future += 1;
+          break;
+      }
+    }
+
+    const year = now.getUTCFullYear();
+    const upcomingReminders = [
+      new Date(Date.UTC(year, 5, 15)), // June 15 (mid-June pre-Finance Act)
+      new Date(Date.UTC(year, 6, 1)),  // July 1 (Kenya Finance Act effective date)
+      new Date(Date.UTC(year, 9, 1)),  // Q4 review
+      new Date(Date.UTC(year + 1, 0, 1)), // Q1 review
+    ]
+      .filter((d) => d >= now)
+      .slice(0, 3)
+      .map((d) => d.toISOString());
+
+    return {
+      summary,
+      upcomingReminders,
+      items: items.filter((i) => i.reviewHealth !== 'RETIRED'),
+      generatedAt: now,
+    };
   }
 }

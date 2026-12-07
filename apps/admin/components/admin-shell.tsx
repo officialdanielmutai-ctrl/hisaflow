@@ -74,6 +74,7 @@ const NAV_GROUPS: NavGroup[] = [
     label: 'OPERATIONS',
     items: [
       { name: 'Work Queue', href: '/work-queue', icon: CheckSquare },
+      { name: 'Tax Catalogue', href: '/tax-catalogue', icon: ShieldAlert },
       { name: 'Billing', href: '/billing', icon: CreditCard, badge: 'Phase F' },
     ],
   },

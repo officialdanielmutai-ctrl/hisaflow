@@ -102,6 +102,30 @@ export class CreateProductVariantDto {
   @ValidateNested({ each: true })
   @Type(() => RecipeIngredientDto)
   recipeLines?: RecipeIngredientDto[];
+
+  @IsOptional()
+  @IsString()
+  taxCategoryId?: string;
+
+  @IsOptional()
+  @IsString()
+  itemClassificationCode?: string;
+
+  @IsOptional()
+  @IsString()
+  packagingUnitCode?: string;
+
+  @IsOptional()
+  @IsString()
+  quantityUnitCode?: string;
+
+  @IsOptional()
+  @IsString()
+  originCountry?: string;
+
+  @IsOptional()
+  @IsString()
+  productType?: string;
 }
 
 export class CreateProductDto {

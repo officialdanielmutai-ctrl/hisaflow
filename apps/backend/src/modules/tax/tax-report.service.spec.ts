@@ -81,7 +81,7 @@ describe('TaxReportService (Phase D)', () => {
 
     const report = await service.getReport('org_1', period);
 
-    expect(report.registration).toEqual({
+    expect(report.registration).toMatchObject({
       status: 'PRODUCTION_ACTIVE',
       canFileLive: true,
     });
@@ -123,5 +123,129 @@ describe('TaxReportService (Phase D)', () => {
         to: '2026-09-01T00:00:00.000Z',
       }),
     ).rejects.toBeInstanceOf(BadRequestException);
+  });
+
+  it('aggregates byCategory from line snapshots, labels legacy nulls as Not classified, blocks VAT export on needsReview, and estimates monthly TOT', async () => {
+    const prisma = {
+      db: {
+        taxRegistration: {
+          findUnique: jest.fn(async () => ({
+            status: 'SANDBOX_ACTIVE',
+            vatRegistered: true,
+            turnoverTaxRegistered: true,
+            etimsMode: 'LITE',
+          })),
+        },
+        taxInvoiceRecord: { findMany: jest.fn(async () => []) },
+        invoiceLineItem: {
+          findMany: jest.fn(async () => [
+            {
+              netAmount: dec(1000),
+              taxAmount: dec(160),
+              total: dec(1160),
+              taxCategoryCode: 'B',
+              taxCategoryName: 'VAT Standard 16%',
+              needsReview: false,
+              invoice: { kraCreditNoteNo: null },
+            },
+            {
+              netAmount: dec(200),
+              taxAmount: dec(32),
+              total: dec(232),
+              taxCategoryCode: 'B',
+              taxCategoryName: 'VAT Standard 16%',
+              needsReview: false,
+              invoice: { kraCreditNoteNo: 'KRA-CN-1' },
+            },
+          ]),
+        },
+        inventoryTransaction: {
+          findMany: jest.fn(async () => [
+            {
+              netAmount: dec(500),
+              taxAmount: dec(0),
+              grossAmount: dec(500),
+              taxCategoryCode: 'C',
+              taxCategoryName: 'Zero-rated',
+              needsReview: true,
+            },
+            {
+              netAmount: null,
+              taxAmount: null,
+              grossAmount: null,
+              taxCategoryCode: null,
+              taxCategoryName: null,
+              needsReview: false,
+            },
+          ]),
+        },
+        tableOrderItem: {
+          findMany: jest.fn(async () => [
+            {
+              netAmount: dec(300),
+              taxAmount: dec(48),
+              grossAmount: dec(348),
+              quantity: dec(1),
+              unitPrice: dec(348),
+              taxCategoryCode: 'B',
+              taxCategoryName: 'VAT Standard 16%',
+              needsReview: false,
+            },
+          ]),
+        },
+        taxCategory: {
+          findFirst: jest.fn(async () => ({
+            id: 'cat_tot',
+            code: 'TOT_STANDARD',
+            kind: 'TOT',
+            rate: dec('0.03'),
+          })),
+        },
+      },
+    } as unknown as PrismaService;
+
+    const service = new TaxReportService(prisma);
+    const report = await service.getReport('org_1', period);
+
+    expect(report.unclassifiedCount).toBe(1);
+    expect(report.exportBlocked).toBe(true);
+    expect(report.byCategory).toEqual([
+      {
+        categoryCode: 'B',
+        categoryName: 'VAT Standard 16%',
+        lineCount: 3,
+        netAmount: 1100,
+        taxAmount: 176,
+        grossAmount: 1276,
+      },
+      {
+        categoryCode: 'C',
+        categoryName: 'Zero-rated',
+        lineCount: 1,
+        netAmount: 500,
+        taxAmount: 0,
+        grossAmount: 500,
+      },
+      {
+        categoryCode: 'NOT_CLASSIFIED',
+        categoryName: 'Not classified',
+        lineCount: 1,
+        netAmount: 0,
+        taxAmount: 0,
+        grossAmount: 0,
+      },
+    ]);
+
+    // Net of credit note: 1000 - 200 + 500 + 300 = 1600; 1600 * 0.03 = 48
+    expect(report.estimatedTot).toMatchObject({
+      isEstimate: true,
+      taxableTurnover: 1600,
+      rate: 0.03,
+      estimatedTax: 48,
+    });
+
+    await expect(service.exportVatSummary('org_1', period)).rejects.toBeInstanceOf(
+      BadRequestException,
+    );
   });
 });

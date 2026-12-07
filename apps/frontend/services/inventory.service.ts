@@ -22,6 +22,8 @@ export interface InventoryItem {
   barcode?: string | null;
   expiryDate?: string | null;
   batchNumber?: string | null;
+  taxCategoryId?: string | null;
+  itemClassificationCode?: string | null;
   status: 'HEALTHY' | 'LOW' | 'OUT_OF_STOCK';
   isActive: boolean;
   packaging: PackagingUnit[];
@@ -93,6 +95,8 @@ export interface CreateProductVariantPayload {
   barcode?: string;
   expiryDate?: string;
   batchNumber?: string;
+  taxCategoryId?: string;
+  itemClassificationCode?: string;
   catalogSource?: 'MANUAL' | 'OCR';
   packaging?: CreatePackagingUnitPayload[];
 }

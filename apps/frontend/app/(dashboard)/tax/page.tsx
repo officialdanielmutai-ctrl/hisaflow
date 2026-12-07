@@ -172,6 +172,90 @@ export default function TaxTabPage() {
             computed from invoices KRA has already accepted.
           </p>
 
+          {report?.exportBlocked && (
+            <Banner tone="warning" title="Fix before filing">
+              {report.exportBlockedReason ??
+                'Some sales lines still need tax category review before VAT summary export.'}{' '}
+              <Link href="/tax/classify" className="font-semibold underline">
+                Classify items now
+              </Link>
+            </Banner>
+          )}
+
+          {report?.estimatedTot && (
+            <section className="rounded-2xl border border-[var(--color-border)] bg-[var(--color-bg-surface)] p-4">
+              <div className="flex items-center justify-between gap-2">
+                <h2 className="text-sm font-semibold">
+                  {report.estimatedTot.label}
+                </h2>
+                <span className="rounded-full bg-[var(--color-bg-base)] px-2.5 py-0.5 text-[11px] font-medium text-[var(--color-text-secondary)]">
+                  Estimate only
+                </span>
+              </div>
+              <p className="mt-2 text-xl font-bold tabular-nums">
+                {report.estimatedTot.estimatedTax !== null
+                  ? formatCurrency(report.estimatedTot.estimatedTax, 'KES')
+                  : 'Rate unavailable'}
+              </p>
+              <p className="mt-1 text-xs text-[var(--color-text-secondary)]">
+                Taxable turnover (excl. VAT, net of credit notes):{' '}
+                {formatCurrency(report.estimatedTot.taxableTurnover, 'KES')}
+                {report.estimatedTot.rate !== null
+                  ? ` · ${(report.estimatedTot.rate * 100).toFixed(1)}%`
+                  : ''}
+                . {report.estimatedTot.dueDateDescription}.
+              </p>
+            </section>
+          )}
+
+          {report?.byCategory && report.byCategory.length > 0 && (
+            <section className="rounded-2xl border border-[var(--color-border)] bg-[var(--color-bg-surface)] p-4">
+              <h2 className="text-sm font-semibold">Breakdown by tax category</h2>
+              <div className="mt-3 divide-y divide-[var(--color-border)] text-xs">
+                {report.byCategory.map((row) => (
+                  <div
+                    key={row.categoryCode}
+                    className="flex items-center justify-between gap-2 py-2"
+                  >
+                    <div>
+                      <p className="font-medium text-[var(--color-text-primary)]">
+                        {row.categoryCode === 'NOT_CLASSIFIED'
+                          ? 'Not classified (legacy)'
+                          : `${row.categoryCode} · ${row.categoryName}`}
+                      </p>
+                      <p className="text-[var(--color-text-secondary)]">
+                        {row.lineCount} line{row.lineCount === 1 ? '' : 's'}
+                      </p>
+                    </div>
+                    <div className="text-right tabular-nums">
+                      <p className="font-semibold">
+                        Tax {formatCurrency(row.taxAmount, 'KES')}
+                      </p>
+                      <p className="text-[var(--color-text-secondary)]">
+                        Net {formatCurrency(row.netAmount, 'KES')} · Gross{' '}
+                        {formatCurrency(row.grossAmount, 'KES')}
+                      </p>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </section>
+          )}
+
+          <Link
+            href="/tax/etims-lite"
+            className="flex items-center justify-between gap-3 rounded-2xl border border-[var(--color-border)] bg-[var(--color-bg-surface)] p-4"
+          >
+            <div>
+              <p className="text-sm font-semibold">eTIMS Lite helper</p>
+              <p className="text-xs text-[var(--color-text-secondary)]">
+                Copy sale totals into KRA *222*5# or eCitizen and record KRA
+                invoice numbers.
+              </p>
+            </div>
+            <ChevronRight className="h-4 w-4 shrink-0 text-[var(--color-text-muted)]" />
+          </Link>
+
           <Link
             href="/tax/reconciliation"
             className="flex items-center justify-between gap-3 rounded-2xl border border-[var(--color-border)] bg-[var(--color-bg-surface)] p-4"
