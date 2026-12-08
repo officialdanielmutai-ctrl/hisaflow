@@ -1,4 +1,4 @@
-import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import type { AssistantProposalStatus } from '@prisma/client';
 import { AssistantContextService } from './context/assistant-context.service';
 import { ToolRegistryService } from './registry/tool-registry.service';
@@ -25,6 +25,8 @@ import type { ToolContext } from './tool.types';
  */
 @Injectable()
 export class AssistantService {
+  private readonly logger = new Logger(AssistantService.name);
+
   constructor(
     private readonly context: AssistantContextService,
     private readonly registry: ToolRegistryService,
@@ -170,7 +172,11 @@ export class AssistantService {
       'assistant',
       result.reply ?? '',
     );
-    await this.memory.prune(organizationId, userId);
+    void this.memory.prune(organizationId, userId).catch((err) => {
+      this.logger.warn(
+        `Memory prune skipped: ${err instanceof Error ? err.message : String(err)}`,
+      );
+    });
 
     return { ...result, conversationId: conversation.id };
   }

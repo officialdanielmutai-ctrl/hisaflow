@@ -65,7 +65,9 @@ export class AssistantExecutorService {
       };
     }
 
-    if (proposal.status !== 'APPROVED') {
+    const canRetryFailed =
+      proposal.status === 'FAILED' && Boolean(proposal.decidedAt);
+    if (proposal.status !== 'APPROVED' && !canRetryFailed) {
       throw new ForbiddenException(
         'Proposal must be approved before it can be executed.',
       );

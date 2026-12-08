@@ -244,6 +244,8 @@ export function AssistantPanel() {
             ...current,
             [id]: 'Applied successfully.',
           }));
+        } else if (updated.status === 'FAILED') {
+          setError('Action failed — tap Retry below to try again.');
         }
       } else if (action === 'reject') {
         const updated = await rejectAssistantProposal(id, token, orgId);

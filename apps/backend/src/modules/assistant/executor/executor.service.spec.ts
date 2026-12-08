@@ -83,6 +83,21 @@ describe('AssistantExecutorService', () => {
     expect(audit.record).not.toHaveBeenCalled();
   });
 
+  it('allows retrying a previously approved proposal that failed execution', async () => {
+    const { service, commit } = build({
+      proposal: proposalRow({
+        status: 'FAILED',
+        decidedAt: new Date(),
+        errorMessage: 'Temporary failure',
+      }),
+    });
+
+    const result = await service.execute('org_1', CTX, 'prop_1');
+
+    expect(result.status).toBe('EXECUTED');
+    expect(commit).toHaveBeenCalledTimes(1);
+  });
+
   it('refuses to execute when the approved arguments were changed', async () => {
     const { service, commit } = build({
       proposal: proposalRow({ argsHash: 'tampered' }),
