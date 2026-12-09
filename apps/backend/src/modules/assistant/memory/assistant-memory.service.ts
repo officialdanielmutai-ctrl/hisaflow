@@ -9,7 +9,7 @@ import type { AgentMessage } from '../agent/agent.types';
  */
 export const CHAT_RETENTION_DAYS = 30;
 export const MAX_CONVERSATIONS_PER_USER = 20;
-export const HISTORY_MESSAGES = 20;
+export const HISTORY_MESSAGES = 10;
 
 export interface ConversationSummary {
   id: string;
@@ -101,7 +101,7 @@ export class AssistantMemoryService {
   ): Promise<AgentMessage[]> {
     const messages = await this.prisma.db.assistantMessage.findMany({
       where: { conversationId, organizationId },
-      orderBy: { createdAt: 'desc' },
+      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
       take: Math.min(Math.max(1, limit), 50),
       select: { role: true, content: true },
     });
