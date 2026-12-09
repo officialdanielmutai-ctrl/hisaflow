@@ -1,9 +1,10 @@
 'use client';
 
 import { useCallback, useEffect, useRef, useState } from 'react';
+import Link from 'next/link';
 import useSWR from 'swr';
 import { useAuth } from '@clerk/nextjs';
-import { Send, Sparkles } from 'lucide-react';
+import { History, Send, Sparkles } from 'lucide-react';
 import { useMyOrganization } from '@/hooks/useMyOrganization';
 import { useRole } from '@/hooks/useRole';
 import {
@@ -381,8 +382,13 @@ export function AssistantPanel() {
   };
 
   const pending = proposals.filter((proposal) => proposal.status === 'PROPOSED');
+  // Core assistant window only shows upcoming/actionable approvals.
+  // Once executed/approved+done, rejected, expired, or superseded, they live in /assistant/history.
   const active = proposals.filter(
-    (proposal) => proposal.status !== 'REJECTED' && proposal.status !== 'EXPIRED',
+    (proposal) =>
+      proposal.status === 'PROPOSED' ||
+      proposal.status === 'APPROVED' ||
+      proposal.status === 'FAILED',
   );
   const suggestions = suggestionsForTools(tools ?? []);
 
@@ -395,14 +401,23 @@ export function AssistantPanel() {
         <h1 className="text-lg font-bold text-[var(--color-text-primary)]">
           Assistant
         </h1>
-        <button
-          type="button"
-          onClick={startNewChat}
-          disabled={sending}
-          className="ml-auto min-h-[44px] rounded-xl border border-[var(--color-border)] px-3 text-xs font-semibold text-[var(--color-text-secondary)] disabled:opacity-50"
-        >
-          New chat
-        </button>
+        <div className="ml-auto flex items-center gap-2">
+          <Link
+            href="/assistant/history"
+            className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-[var(--color-border)] px-3 text-xs font-semibold text-[var(--color-text-secondary)] hover:text-[var(--color-text-primary)]"
+          >
+            <History className="h-3.5 w-3.5" aria-hidden="true" />
+            History
+          </Link>
+          <button
+            type="button"
+            onClick={startNewChat}
+            disabled={sending}
+            className="min-h-[44px] rounded-xl border border-[var(--color-border)] px-3 text-xs font-semibold text-[var(--color-text-secondary)] disabled:opacity-50"
+          >
+            New chat
+          </button>
+        </div>
       </div>
 
       {/* Message list */}
