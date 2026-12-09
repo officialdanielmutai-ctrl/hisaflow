@@ -15,6 +15,7 @@ export interface PublicProposal {
   createdAt: string;
   expiresAt: string;
   decidedAt: string | null;
+  errorMessage: string | null;
 }
 
 function parse(value: string | null): unknown {
@@ -40,5 +41,6 @@ export function toPublicProposal(proposal: AssistantProposal): PublicProposal {
     createdAt: proposal.createdAt.toISOString(),
     expiresAt: proposal.expiresAt.toISOString(),
     decidedAt: proposal.decidedAt ? proposal.decidedAt.toISOString() : null,
+    errorMessage: proposal.errorMessage ?? null,
   };
 }

@@ -267,7 +267,9 @@ export function ProposalCard({
 
       {proposal.status === 'FAILED' && (
         <p className="mt-3 text-xs font-semibold text-red-700">
-          This action failed. You can retry it.
+          {proposal.errorMessage
+            ? `Action failed: ${proposal.errorMessage}`
+            : 'This action failed. You can retry it.'}
         </p>
       )}
 

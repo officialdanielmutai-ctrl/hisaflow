@@ -28,6 +28,7 @@ export interface AssistantProposal {
   createdAt: string;
   expiresAt: string;
   decidedAt: string | null;
+  errorMessage?: string | null;
 }
 
 export interface AssistantToolCall {
