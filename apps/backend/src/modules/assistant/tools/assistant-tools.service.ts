@@ -2316,7 +2316,15 @@ export class AssistantToolsService implements AssistantToolProvider {
       parameters: {
         type: 'object',
         properties: {
-          itemId: { type: 'string' },
+          itemId: {
+            type: 'string',
+            description: 'Variant ID if known from list_inventory or search_inventory.',
+          },
+          itemName: {
+            type: 'string',
+            description:
+              'Product or variant name if itemId is not known (e.g. "Sugar 1kg", "Milk"). Will be automatically resolved.',
+          },
           name: { type: 'string' },
           unit: { type: 'string' },
           measureValue: { type: 'number' },
@@ -2350,39 +2358,82 @@ export class AssistantToolsService implements AssistantToolProvider {
             },
           },
         },
-        required: ['itemId'],
+        required: [],
         additionalProperties: false,
       },
       buildProposal: async (raw, ctx) => {
         const args = asRecord(raw);
-        const itemId = asString(args.itemId, 'itemId', 100);
-        const item = await this.prisma.db.inventoryItem.findFirst({
-          where: { id: itemId, organizationId: ctx.organizationId },
-          select: {
-            id: true,
-            name: true,
-            unit: true,
-            costPrice: true,
-            sellingPrice: true,
-            reorderThreshold: true,
-            measureValue: true,
-            measureUnit: true,
-            quantity: true,
-            barcode: true,
-            expiryDate: true,
-            batchNumber: true,
-            product: { select: { name: true } },
-            packaging: {
-              select: {
-                name: true,
-                quantityPerUnit: true,
-                barcode: true,
-                costPrice: true,
-                sellingPrice: true,
-              },
+        const itemSelect = {
+          id: true,
+          name: true,
+          unit: true,
+          costPrice: true,
+          sellingPrice: true,
+          reorderThreshold: true,
+          measureValue: true,
+          measureUnit: true,
+          quantity: true,
+          barcode: true,
+          expiryDate: true,
+          batchNumber: true,
+          product: { select: { name: true } },
+          packaging: {
+            select: {
+              name: true,
+              quantityPerUnit: true,
+              barcode: true,
+              costPrice: true,
+              sellingPrice: true,
             },
           },
-        });
+        } as const;
+
+        let item =
+          args.itemId !== undefined && args.itemId !== null && String(args.itemId).trim() !== ''
+            ? await this.prisma.db.inventoryItem.findFirst({
+                where: {
+                  id: asString(args.itemId, 'itemId', 100),
+                  organizationId: ctx.organizationId,
+                },
+                select: itemSelect,
+              })
+            : null;
+
+        if (!item) {
+          const lookupQuery =
+            args.itemId !== undefined && args.itemId !== null && String(args.itemId).trim() !== ''
+              ? asString(args.itemId, 'itemId', 100)
+              : args.itemName !== undefined && args.itemName !== null && String(args.itemName).trim() !== ''
+                ? asString(args.itemName, 'itemName', 200)
+                : null;
+
+          if (!lookupQuery) {
+            throw new BadRequestException('Provide an itemId or itemName.');
+          }
+
+          const res = await this.resolution.resolveInventoryItem(
+            ctx.organizationId,
+            lookupQuery,
+          );
+          if (res.bestMatch) {
+            item = await this.prisma.db.inventoryItem.findFirst({
+              where: { id: res.bestMatch.id, organizationId: ctx.organizationId },
+              select: itemSelect,
+            });
+          } else if (res.candidates.length > 1) {
+            const choices = res.candidates
+              .map((c) => `${c.name} (${c.quantity} ${c.unit} in stock)`)
+              .join(', ');
+            throw new BadRequestException(
+              `More than one inventory item matches "${lookupQuery}": ${choices}. Ask which one to update.`,
+            );
+          } else {
+            throw new BadRequestException(
+              `No active inventory item matches "${lookupQuery}".`,
+            );
+          }
+        }
+
         if (!item) {
           throw new BadRequestException('No matching item in this organization.');
         }

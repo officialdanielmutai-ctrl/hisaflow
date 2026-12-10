@@ -971,6 +971,35 @@ describe('AssistantToolsService.update_inventory_item', () => {
       BadRequestException,
     );
   });
+
+  it('resolves item by itemName when itemId is not provided', async () => {
+    const { byName, db } = build({
+      items: [
+        {
+          id: 'i1',
+          name: 'Sugar',
+          unit: 'kg',
+          costPrice: 100,
+          sellingPrice: null,
+          reorderThreshold: 5,
+        },
+      ],
+    });
+    const tool = byName('update_inventory_item');
+
+    const draft = await tool.buildProposal?.(
+      { itemName: 'Sugar', sellingPrice: 150 },
+      CTX,
+    );
+
+    expect(db.inventoryItem.findFirst).toHaveBeenCalledWith(
+      expect.objectContaining({ where: { id: 'i1', organizationId: 'org_1' } }),
+    );
+    expect(draft?.args).toEqual({
+      itemId: 'i1',
+      updates: { sellingPrice: 150 },
+    });
+  });
 });
 
 describe('AssistantToolsService.send_email / send_sms', () => {
