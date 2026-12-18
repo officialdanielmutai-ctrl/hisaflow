@@ -115,6 +115,12 @@ import { EntityResolutionService } from './resolution/entity-resolution.service'
     EntityResolutionService,
     AssistantService,
   ],
-  exports: [AssistantService, ToolRegistryService, ProposalService, EntityResolutionService],
+  exports: [
+    AssistantService,
+    ToolRegistryService,
+    ProposalService,
+    EntityResolutionService,
+    FeatureFlagService,
+  ],
 })
 export class AssistantModule {}

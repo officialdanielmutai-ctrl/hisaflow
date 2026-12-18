@@ -105,7 +105,7 @@ export class AssistantProviderService {
         })),
         tool_choice: 'auto',
         temperature: 0.1,
-        max_tokens: 450,
+        max_tokens: 900,
       });
     } catch (error) {
       this.logger.error(

@@ -102,6 +102,7 @@ export class AssistantController {
       Boolean(user.isImpersonated),
       dto.message,
       dto.conversationId,
+      dto.inputMode ?? 'text',
     );
   }
 

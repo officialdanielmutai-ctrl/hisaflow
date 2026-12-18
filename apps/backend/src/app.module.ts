@@ -43,6 +43,8 @@ import { AdminModule } from './modules/admin/admin.module';
 import { WorkspaceModule } from './modules/workspace/workspace.module';
 // ── Owner data export ────────────────────────────────────────────────────────
 import { DataExportModule } from './modules/data-export/data-export.module';
+// ── Voice STT ────────────────────────────────────────────────────────────────
+import { VoiceModule } from './modules/voice/voice.module';
 
 @Module({
   imports: [
@@ -84,6 +86,8 @@ import { DataExportModule } from './modules/data-export/data-export.module';
     WorkspaceModule,
     // Owner-scoped data export (C27)
     DataExportModule,
+    // Voice STT
+    VoiceModule,
   ],
   controllers: [AppController],
   providers: [AppService],

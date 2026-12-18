@@ -9,6 +9,7 @@ export const ASSISTANT_FLAGS = {
   communicate: 'assistant.communicate',
   booking: 'assistant.booking',
   shadow: 'assistant.shadow',
+  voice: 'assistant.voice',
 } as const;
 
 /**

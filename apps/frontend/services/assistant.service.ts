@@ -89,10 +89,12 @@ export function sendAssistantMessage(
   token: string,
   organizationId: string,
   conversationId?: string,
+  inputMode?: 'text' | 'voice',
 ): Promise<AssistantChatResult> {
   return apiPost<AssistantChatResult>('/assistant/chat', token, organizationId, {
     message,
     conversationId,
+    ...(inputMode ? { inputMode } : {}),
   });
 }
 

@@ -1,4 +1,4 @@
-import { IsNotEmpty, IsOptional, IsString, MaxLength } from 'class-validator';
+import { IsIn, IsNotEmpty, IsOptional, IsString, MaxLength } from 'class-validator';
 
 export class ChatDto {
   @IsString()
@@ -11,4 +11,8 @@ export class ChatDto {
   @IsString()
   @MaxLength(100)
   conversationId?: string;
+
+  @IsOptional()
+  @IsIn(['text', 'voice'])
+  inputMode?: 'text' | 'voice';
 }

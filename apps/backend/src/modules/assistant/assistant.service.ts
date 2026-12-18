@@ -137,6 +137,7 @@ export class AssistantService {
     isImpersonated: boolean,
     message: string,
     conversationId?: string,
+    inputMode: 'text' | 'voice' = 'text',
   ): Promise<AgentResult & { conversationId: string }> {
     const existing = conversationId
       ? await this.memory.getScoped(organizationId, userId, conversationId)
@@ -163,6 +164,7 @@ export class AssistantService {
       message,
       history,
       conversation.id,
+      inputMode,
     );
 
     await this.memory.append(

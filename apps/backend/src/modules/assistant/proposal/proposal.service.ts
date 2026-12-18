@@ -45,13 +45,13 @@ export class ProposalService {
     ctx: ToolContext,
     tool: ToolDefinition,
     draft: ProposalDraft,
-    options: { version?: number; conversationId?: string } = {},
+    options: { version?: number; conversationId?: string; excludeIds?: string[] } = {},
   ): Promise<AssistantProposal> {
     const argsHash = hashArgs(draft.args);
     const now = new Date();
 
     // S4 fix: supersede earlier PROPOSED proposals of the same tool type in this
-    // conversation so the user can never accidentally approve a stale one.
+    // conversation, but never proposals created earlier in the same agent turn.
     if (ctx.conversationId || options.conversationId) {
       const convId = options.conversationId ?? ctx.conversationId;
       await this.prisma.db.assistantProposal.updateMany({
@@ -59,6 +59,9 @@ export class ProposalService {
           organizationId: ctx.organizationId,
           tool: tool.name,
           status: 'PROPOSED',
+          ...(options.excludeIds?.length
+            ? { id: { notIn: options.excludeIds } }
+            : {}),
           ...(convId ? { conversationId: convId } : { userId: ctx.userId }),
         },
         data: { status: 'SUPERSEDED' as const },

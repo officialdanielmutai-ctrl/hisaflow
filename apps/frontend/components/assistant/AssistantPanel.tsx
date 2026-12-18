@@ -4,7 +4,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import useSWR from 'swr';
 import { useAuth } from '@clerk/nextjs';
-import { History, Send, Sparkles } from 'lucide-react';
+import { History, Mic, Send, Sparkles, Square, Volume2, VolumeX } from 'lucide-react';
 import { useMyOrganization } from '@/hooks/useMyOrganization';
 import { useRole } from '@/hooks/useRole';
 import {
@@ -24,6 +24,9 @@ import {
   noteArgsEqual,
   suggestionsForTools,
 } from '@/lib/assistant';
+import { getVoiceStatus, transcribeVoiceAudio } from '@/services/voice.service';
+import { useVoiceRecorder } from '@/hooks/useVoiceRecorder';
+import { useSpeechSynthesis } from '@/hooks/useSpeechSynthesis';
 import NoteProposalEditor from './NoteProposalEditor';
 import ProposalCard from './ProposalCard';
 import { AssistantMessageText } from './AssistantMessageText';
@@ -76,8 +79,41 @@ export function AssistantPanel() {
   const [error, setError] = useState<string | null>(null);
   const [conversationId, setConversationId] = useState<string | null>(null);
   const [loadingHistory, setLoadingHistory] = useState(false);
+  const [voiceInputPending, setVoiceInputPending] = useState(false);
   const composerRef = useRef<HTMLTextAreaElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
+
+  const tts = useSpeechSynthesis();
+
+  const { data: voiceStatus } = useSWR(
+    orgId ? ['assistant-voice-status', orgId] : null,
+    async () => {
+      const token = await getToken();
+      if (!token || !orgId) return { enabled: false, providerConfigured: false, provider: null };
+      return getVoiceStatus(token, orgId);
+    },
+  );
+
+  const voiceEnabled = Boolean(voiceStatus?.enabled && voiceStatus?.providerConfigured);
+
+  const recorder = useVoiceRecorder({
+    onBeforeStart: () => {
+      tts.stop();
+      setError(null);
+    },
+    onAudioCaptured: async (audio, durationMs) => {
+      if (!orgId) return;
+      const token = await getToken();
+      if (!token) throw new Error('Not authenticated');
+      const result = await transcribeVoiceAudio(audio, token, orgId, { durationMs });
+      if (!result.transcript) {
+        throw new Error('No speech detected. Please speak clearly and try again.');
+      }
+      setInput((prev) => (prev ? `${prev.trim()} ${result.transcript}` : result.transcript));
+      setVoiceInputPending(true);
+      composerRef.current?.focus();
+    },
+  });
 
   const { data: tools } = useSWR(
     orgId ? ['assistant-tools', orgId] : null,
@@ -181,8 +217,10 @@ export function AssistantPanel() {
       const text = (rawText ?? input).trim();
       if (!text || sending || !orgId) return;
 
+      const mode: 'text' | 'voice' = !rawText && voiceInputPending ? 'voice' : 'text';
       appendMessage('user', text);
       setInput('');
+      setVoiceInputPending(false);
       setSending(true);
       setError(null);
       try {
@@ -193,6 +231,7 @@ export function AssistantPanel() {
           token,
           orgId,
           conversationId ?? undefined,
+          mode,
         );
         if (result.conversationId) {
           setConversationId(result.conversationId);
@@ -203,13 +242,15 @@ export function AssistantPanel() {
             );
           }
         }
-        appendMessage(
-          'assistant',
+        const replyText =
           result.reply ??
-            (result.proposals.length > 0
-              ? `I've prepared ${result.proposals.length} action${result.proposals.length > 1 ? 's' : ''} for your review below.`
-              : 'I could not find an action for that.'),
-        );
+          (result.proposals.length > 0
+            ? `I've prepared ${result.proposals.length} action${result.proposals.length > 1 ? 's' : ''} for your review below.`
+            : 'I could not find an action for that.');
+        appendMessage('assistant', replyText);
+        if (tts.enabled) {
+          tts.speak(replyText);
+        }
         if (result.proposals.length > 0) {
           setProposals((current) => mergeProposals(current, result.proposals));
         }
@@ -224,7 +265,7 @@ export function AssistantPanel() {
         composerRef.current?.focus();
       }
     },
-    [conversationId, getToken, input, orgId, sending],
+    [conversationId, getToken, input, orgId, sending, tts, voiceInputPending],
   );
 
   const runProposalAction = async (
@@ -352,15 +393,26 @@ export function AssistantPanel() {
       const token = await getToken();
       if (!token) throw new Error('Not authenticated');
       const applied: Record<string, string> = {};
+      const failedMessages: string[] = [];
       for (const proposal of pending) {
         const updated = await approveAssistantProposal(proposal.id, token, orgId);
-        if (updated.status === 'APPROVED') {
-          await executeAssistantProposal(proposal.id, token, orgId);
+        if (updated.status === 'EXECUTED') {
+          applied[proposal.id] = 'Applied successfully.';
+        } else if (updated.status === 'APPROVED') {
+          const outcome = await executeAssistantProposal(proposal.id, token, orgId);
+          if (outcome.status === 'EXECUTED') {
+            applied[proposal.id] = outcome.idempotent
+              ? 'Already applied earlier.'
+              : 'Applied successfully.';
+          }
+        } else if (updated.status === 'FAILED') {
+          failedMessages.push(
+            updated.errorMessage ?? `${proposal.summary} failed.`,
+          );
         }
-        applied[proposal.id] =
-          updated.status === 'FAILED'
-            ? 'Failed — you can retry below.'
-            : 'Applied successfully.';
+      }
+      if (failedMessages.length > 0) {
+        setError(failedMessages[0]);
       }
       const refreshed = await listAssistantProposals(token, orgId);
       setProposals(refreshed);
@@ -402,6 +454,22 @@ export function AssistantPanel() {
           Assistant
         </h1>
         <div className="ml-auto flex items-center gap-2">
+          {tts.supported && (
+            <button
+              type="button"
+              onClick={tts.toggle}
+              aria-label={tts.enabled ? 'Mute spoken replies' : 'Enable spoken replies'}
+              title={tts.enabled ? 'Spoken replies on' : 'Spoken replies off'}
+              className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-[var(--color-border)] px-3 text-xs font-semibold text-[var(--color-text-secondary)] hover:text-[var(--color-text-primary)]"
+            >
+              {tts.enabled ? (
+                <Volume2 className="h-3.5 w-3.5 text-[var(--color-accent)]" aria-hidden="true" />
+              ) : (
+                <VolumeX className="h-3.5 w-3.5" aria-hidden="true" />
+              )}
+              <span className="hidden sm:inline">{tts.enabled ? 'Voice on' : 'Voice off'}</span>
+            </button>
+          )}
           <Link
             href="/assistant/history"
             className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-[var(--color-border)] px-3 text-xs font-semibold text-[var(--color-text-secondary)] hover:text-[var(--color-text-primary)]"
@@ -536,6 +604,34 @@ export function AssistantPanel() {
         className="fixed inset-x-0 bottom-20 z-20 mx-auto max-w-3xl px-4 pb-safe"
         data-walkthrough="assistant-composer"
       >
+        {(recorder.state !== 'idle' || recorder.error || voiceInputPending) && (
+          <div className="mb-1.5 flex items-center justify-between rounded-xl border border-[var(--color-border)] bg-[var(--color-bg-surface)] px-3 py-1.5 text-xs">
+            <span
+              className={
+                recorder.error
+                  ? 'font-medium text-red-600'
+                  : 'font-medium text-[var(--color-text-secondary)]'
+              }
+            >
+              {recorder.state === 'listening'
+                ? 'Listening… tap Stop when done'
+                : recorder.state === 'transcribing'
+                  ? 'Transcribing speech…'
+                  : recorder.error
+                    ? recorder.error
+                    : 'Transcript ready — review or edit before sending'}
+            </span>
+            {recorder.state === 'listening' && (
+              <button
+                type="button"
+                onClick={recorder.cancel}
+                className="font-semibold text-[var(--color-text-secondary)] underline"
+              >
+                Cancel
+              </button>
+            )}
+          </div>
+        )}
         <div className="flex items-end gap-2 rounded-2xl border border-[var(--color-border)] bg-white p-2 shadow-lg">
           <label htmlFor="assistant-input" className="sr-only">
             Message the assistant
@@ -546,7 +642,10 @@ export function AssistantPanel() {
             ref={composerRef}
             rows={1}
             value={input}
-            onChange={(e) => setInput(e.target.value)}
+            onChange={(e) => {
+              setInput(e.target.value);
+              if (!e.target.value.trim()) setVoiceInputPending(false);
+            }}
             onKeyDown={(e) => {
               if (e.key === 'Enter' && !e.shiftKey) {
                 e.preventDefault();
@@ -556,6 +655,33 @@ export function AssistantPanel() {
             placeholder="Ask or tell me what happened…"
             className="max-h-32 flex-1 resize-none bg-transparent px-2 py-2 text-sm outline-none"
           />
+          {voiceEnabled && (
+            <button
+              type="button"
+              onClick={() =>
+                recorder.state === 'listening'
+                  ? recorder.stop()
+                  : void recorder.start()
+              }
+              disabled={sending || recorder.state === 'transcribing'}
+              aria-label={
+                recorder.state === 'listening'
+                  ? 'Stop recording'
+                  : 'Start voice recording'
+              }
+              className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border transition ${
+                recorder.state === 'listening'
+                  ? 'border-red-500 bg-red-500 text-white'
+                  : 'border-[var(--color-border)] bg-[var(--color-bg-surface)] text-[var(--color-text-primary)]'
+              } disabled:opacity-50`}
+            >
+              {recorder.state === 'listening' ? (
+                <Square className="h-4 w-4" aria-hidden="true" />
+              ) : (
+                <Mic className="h-4 w-4" aria-hidden="true" />
+              )}
+            </button>
+          )}
           <button
             type="button"
             onClick={() => void handleSend()}

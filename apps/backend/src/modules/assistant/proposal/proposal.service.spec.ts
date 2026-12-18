@@ -59,6 +59,7 @@ function build() {
         ...proposalRow(),
         ...data,
       })),
+      updateMany: jest.fn(async () => ({ count: 0 })),
     },
   };
   const service = new ProposalService({ db } as never);
@@ -100,6 +101,30 @@ describe('ProposalService', () => {
     expect(db.assistantProposal.findFirst).toHaveBeenCalledWith({
       where: { id: 'prop_1', organizationId: 'org_1' },
     });
+  });
+
+  it('excludes same-turn proposal IDs when superseding earlier pending proposals', async () => {
+    const { service, db } = build();
+    const ctxWithConv = { ...CTX, conversationId: 'conv_1' };
+
+    await service.create(
+      ctxWithConv,
+      TOOL,
+      { args: { title: 'Milk' }, summary: 'Sell milk' },
+      { excludeIds: ['prop_bread'] },
+    );
+
+    expect(db.assistantProposal.updateMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({
+          organizationId: 'org_1',
+          tool: 'create_note',
+          status: 'PROPOSED',
+          conversationId: 'conv_1',
+          id: { notIn: ['prop_bread'] },
+        }),
+      }),
+    );
   });
 
   it('creates a new version when a proposal is revised', async () => {

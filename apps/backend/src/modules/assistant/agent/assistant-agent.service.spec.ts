@@ -147,6 +147,65 @@ describe('AssistantAgentService', () => {
     expect(tool.commit).not.toHaveBeenCalled();
   });
 
+  it('keeps two same-tool proposals from the same turn pending without superseding the first', async () => {
+    let seq = 0;
+    const buildProposal = jest.fn((args: { itemName?: string }) => ({
+      args,
+      summary: `Sell ${args.itemName ?? 'item'}`,
+    }));
+    const tool = writeTool('record_sale', buildProposal);
+    const { service, proposals } = build({
+      tools: [tool],
+      completions: [
+        {
+          content: null,
+          toolCalls: [
+            { id: 'c1', name: 'record_sale', args: { itemName: 'bread', quantity: 2 } },
+            { id: 'c2', name: 'record_sale', args: { itemName: 'milk', quantity: 3 } },
+          ],
+        },
+        { content: 'Prepared both sales for review.', toolCalls: [] },
+      ],
+    });
+    proposals.create.mockImplementation(async (_ctx, t, draft) => ({
+      id: `prop_${++seq}`,
+      tool: t.name,
+      argsJson: JSON.stringify(draft.args),
+      argsHash: 'hash',
+      summary: draft.summary,
+      diffJson: null,
+      riskLevel: 'medium',
+      status: 'PROPOSED',
+      version: 1,
+      createdAt: new Date(),
+      expiresAt: new Date(),
+      decidedAt: null,
+    }));
+
+    const result = await service.run(
+      'org_1',
+      'user_1',
+      false,
+      'Sell two breads and three milks',
+    );
+
+    expect(result.proposals).toHaveLength(2);
+    expect(proposals.create).toHaveBeenNthCalledWith(
+      1,
+      expect.anything(),
+      tool,
+      expect.anything(),
+      { excludeIds: [] },
+    );
+    expect(proposals.create).toHaveBeenNthCalledWith(
+      2,
+      expect.anything(),
+      tool,
+      expect.anything(),
+      { excludeIds: ['prop_1'] },
+    );
+  });
+
   it('feeds an unknown tool back to the model instead of failing', async () => {
     const { service, proposals } = build({
       tools: [],

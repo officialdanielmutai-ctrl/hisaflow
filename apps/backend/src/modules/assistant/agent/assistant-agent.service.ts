@@ -37,6 +37,7 @@ export class AssistantAgentService {
     message: string,
     history: AgentMessage[] = [],
     conversationId?: string,
+    inputMode: 'text' | 'voice' = 'text',
   ): Promise<AgentResult> {
     const ctx = {
       ...(await this.context.build(organizationId, userId, isImpersonated)),
@@ -46,7 +47,7 @@ export class AssistantAgentService {
     const schemas = this.registry.toSchemas(available);
 
     const messages: AgentMessage[] = [
-      { role: 'system', content: this.systemPrompt(ctx) },
+      { role: 'system', content: this.systemPrompt(ctx, inputMode) },
       // Recent turns from the thread's memory, so "no, make it 30" can update
       // the previous request instead of starting a new one.
       ...history,
@@ -55,6 +56,7 @@ export class AssistantAgentService {
 
     const collected: AgentToolCall[] = [];
     const proposed: PublicProposal[] = [];
+    const turnProposalIds: string[] = [];
     const availableToolNames = available.map((entry) => entry.name);
     let capped = false;
     let leakedToolRetryUsed = false;
@@ -149,7 +151,10 @@ export class AssistantAgentService {
           } else {
             if (!tool.buildProposal) throw new Error('Tool cannot be proposed.');
             const draft = await tool.buildProposal(call.args, ctx);
-            const proposal = await this.proposals.create(ctx, tool, draft);
+            const proposal = await this.proposals.create(ctx, tool, draft, {
+              excludeIds: [...turnProposalIds],
+            });
+            turnProposalIds.push(proposal.id);
             proposed.push(toPublicProposal(proposal));
             messages.push({
               role: 'tool',
@@ -210,10 +215,18 @@ export class AssistantAgentService {
     return false;
   }
 
-  private systemPrompt(ctx: ToolContext): string {
+  private systemPrompt(
+    ctx: ToolContext,
+    inputMode: 'text' | 'voice' = 'text',
+  ): string {
     return [
       `You are HisaFlow's assistant for a Kenyan small business (business type: ${ctx.businessType}).`,
       'Reply in the language the user writes in (English, Swahili, or mixed). Keep replies short, warm and concrete.',
+      ...(inputMode === 'voice'
+        ? [
+            'This turn came from voice input. Keep your reply under two sentences, repeat quantities and item names clearly, and ask one precise question if a name or number is unclear.',
+          ]
+        : []),
       'Always focus on and process ONLY the latest user message. Never repeat, re-answer, or return the result of an earlier request unless the user explicitly asks about it, and always invoke fresh tools for the current request.',
       'Never write tool or function calls (such as record_sale(...)) as text in your reply, and never claim a proposal is ready for review unless you actually called the tool and received status "proposed" in this turn.',
       // Grounding: the assistant has no built-in knowledge of this business.
