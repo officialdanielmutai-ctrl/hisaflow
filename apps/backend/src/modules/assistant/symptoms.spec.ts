@@ -205,7 +205,7 @@ describe('Assistant Upgrade: Symptoms S1-S4 Verification & Golden Tests', () => 
     let assistant: AssistantService;
     let mockContext: { build: jest.Mock };
     let mockProposals: { approve: jest.Mock; getScoped: jest.Mock };
-    let mockExecutor: { execute: jest.Mock };
+    let mockExecutor: { execute: jest.Mock; markFailed: jest.Mock };
 
     beforeEach(() => {
       mockContext = {
@@ -254,6 +254,7 @@ describe('Assistant Upgrade: Symptoms S1-S4 Verification & Golden Tests', () => 
           result: { transactionId: 'tx_123' },
           idempotent: false,
         }),
+        markFailed: jest.fn().mockResolvedValue(undefined),
       };
 
       assistant = new AssistantService(
@@ -278,6 +279,52 @@ describe('Assistant Upgrade: Symptoms S1-S4 Verification & Golden Tests', () => 
       // Verify returned status is EXECUTED
       expect(result.status).toBe('EXECUTED');
       expect(result.execution?.result).toEqual({ transactionId: 'tx_123' });
+      expect(mockExecutor.markFailed).not.toHaveBeenCalled();
+    });
+
+    it('records FAILED instead of leaving an approved proposal stuck when execution throws', async () => {
+      const approvedRow = await mockProposals.approve(
+        CTX.organizationId,
+        'prop_1',
+        CTX.userId,
+      );
+      mockExecutor.execute.mockRejectedValue(new Error('feature flag is off'));
+      mockProposals.getScoped = jest
+        .fn()
+        .mockResolvedValueOnce(approvedRow)
+        .mockResolvedValueOnce({
+          ...approvedRow,
+          status: 'FAILED',
+          errorMessage: 'feature flag is off',
+        });
+
+      const result = await assistant.approve(
+        CTX.organizationId,
+        'prop_1',
+        CTX.userId,
+      );
+
+      expect(mockExecutor.markFailed).toHaveBeenCalledWith(
+        CTX.organizationId,
+        'prop_1',
+        expect.any(Error),
+      );
+      expect(result.status).toBe('FAILED');
+      expect(result.errorMessage).toBe('feature flag is off');
+      expect(result.execution).toBeUndefined();
+    });
+
+    it('builds the execution context before approving so a context failure leaves the proposal actionable', async () => {
+      mockContext.build.mockRejectedValueOnce(
+        new Error('Not a member of this organization.'),
+      );
+
+      await expect(
+        assistant.approve(CTX.organizationId, 'prop_1', CTX.userId),
+      ).rejects.toThrow('Not a member of this organization.');
+
+      expect(mockProposals.approve).not.toHaveBeenCalled();
+      expect(mockExecutor.execute).not.toHaveBeenCalled();
     });
   });
 

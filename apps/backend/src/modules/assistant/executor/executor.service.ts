@@ -27,6 +27,10 @@ function parseJson(value: string | null): unknown {
   }
 }
 
+function executionErrorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : 'Execution failed.';
+}
+
 /**
  * The only code allowed to commit an assistant write/communicate action.
  * It re-checks, at execution time: tenant scope, approval status, the approved
@@ -73,32 +77,36 @@ export class AssistantExecutorService {
       );
     }
 
-    const args = JSON.parse(proposal.argsJson) as Record<string, unknown>;
-    if (hashArgs(args) !== proposal.argsHash) {
-      throw new BadRequestException(
-        'Proposal arguments changed after approval; refusing to execute.',
-      );
-    }
-
-    const tool = this.registry.assertKnown(proposal.tool);
-    if (!tool.commit) {
-      throw new BadRequestException(
-        `Tool "${tool.name}" is not executable.`,
-      );
-    }
-
-    // Re-evaluate policy at execution time (role/tier/flag may have changed).
-    await this.policy.assertToolAllowed(tool, ctx);
-
-    await this.audit.record({
-      organizationId,
-      userId: ctx.userId,
-      proposalId: proposal.id,
-      tool: tool.name,
-      action: 'execute_start',
-    });
-
+    // Every step after the approval gate is part of the execution attempt.
+    // If any of them fails — stale arguments, a tool/flag/role change, an
+    // audit error or the commit itself — the proposal must end FAILED with a
+    // message instead of lingering as APPROVED while nothing was recorded.
     try {
+      const args = JSON.parse(proposal.argsJson) as Record<string, unknown>;
+      if (hashArgs(args) !== proposal.argsHash) {
+        throw new BadRequestException(
+          'Proposal arguments changed after approval; refusing to execute.',
+        );
+      }
+
+      const tool = this.registry.assertKnown(proposal.tool);
+      if (!tool.commit) {
+        throw new BadRequestException(
+          `Tool "${tool.name}" is not executable.`,
+        );
+      }
+
+      // Re-evaluate policy at execution time (role/tier/flag may have changed).
+      await this.policy.assertToolAllowed(tool, ctx);
+
+      await this.audit.record({
+        organizationId,
+        userId: ctx.userId,
+        proposalId: proposal.id,
+        tool: tool.name,
+        action: 'execute_start',
+      });
+
       const result = await tool.commit(args, ctx);
       await this.prisma.db.assistantProposal.update({
         where: { id: proposal.id },
@@ -124,8 +132,7 @@ export class AssistantExecutorService {
         idempotent: false,
       };
     } catch (error) {
-      const message =
-        error instanceof Error ? error.message : 'Execution failed.';
+      const message = executionErrorMessage(error);
       await this.prisma.db.assistantProposal.update({
         where: { id: proposal.id },
         data: { status: 'FAILED', errorMessage: message },
@@ -134,11 +141,41 @@ export class AssistantExecutorService {
         organizationId,
         userId: ctx.userId,
         proposalId: proposal.id,
-        tool: tool.name,
+        tool: proposal.tool,
         action: 'execute_failed',
         detail: { message },
       });
       throw error;
     }
+  }
+
+  /**
+   * Safety net for approvals that fail before the executor can record their
+   * outcome (for example when building the execution context throws). It only
+   * terminalises an APPROVED proposal and never overwrites EXECUTED data.
+   */
+  async markFailed(
+    organizationId: string,
+    proposalId: string,
+    error: unknown,
+  ): Promise<void> {
+    const proposal = await this.prisma.db.assistantProposal.findFirst({
+      where: { id: proposalId, organizationId },
+    });
+    if (!proposal || proposal.status !== 'APPROVED') return;
+
+    const message = executionErrorMessage(error);
+    await this.prisma.db.assistantProposal.update({
+      where: { id: proposal.id },
+      data: { status: 'FAILED', errorMessage: message },
+    });
+    await this.audit.record({
+      organizationId,
+      userId: proposal.userId,
+      proposalId: proposal.id,
+      tool: proposal.tool,
+      action: 'execute_failed',
+      detail: { message },
+    });
   }
 }

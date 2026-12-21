@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
-import useSWR from 'swr';
+import useSWR, { useSWRConfig } from 'swr';
 import { useAuth } from '@clerk/nextjs';
 import { History, Mic, Send, Sparkles, Square, Volume2, VolumeX } from 'lucide-react';
 import { useMyOrganization } from '@/hooks/useMyOrganization';
@@ -24,6 +24,7 @@ import {
   noteArgsEqual,
   suggestionsForTools,
 } from '@/lib/assistant';
+import { revalidateAfterAssistantWrite } from '@/lib/assistant-refresh';
 import { getVoiceStatus, transcribeVoiceAudio } from '@/services/voice.service';
 import { useVoiceRecorder } from '@/hooks/useVoiceRecorder';
 import { useSpeechSynthesis } from '@/hooks/useSpeechSynthesis';
@@ -69,6 +70,7 @@ export function AssistantPanel() {
   const { isOwner, isManager } = useRole();
   const orgId = membership?.organization.id;
   const canReviewIntents = isOwner || isManager;
+  const { mutate: mutateCache } = useSWRConfig();
 
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [proposals, setProposals] = useState<AssistantProposal[]>([]);
@@ -286,6 +288,11 @@ export function AssistantPanel() {
             ...current,
             [id]: 'Applied successfully.',
           }));
+          await revalidateAfterAssistantWrite(mutateCache);
+        } else if (updated.status === 'APPROVED') {
+          // The approval transition alone does not change business data. Do
+          // not leave it looking applied: the Apply button is still shown.
+          setError('Approved but not yet applied. Tap Apply to try again.');
         } else if (updated.status === 'FAILED') {
           setError(
             updated.errorMessage ??
@@ -305,6 +312,7 @@ export function AssistantPanel() {
             ? 'Already applied earlier.'
             : 'Applied successfully.',
         }));
+        await revalidateAfterAssistantWrite(mutateCache);
       }
     } catch (err) {
       setError(
@@ -365,6 +373,7 @@ export function AssistantPanel() {
         [id]: message,
         [targetId]: message,
       }));
+      await revalidateAfterAssistantWrite(mutateCache);
       appendMessage('assistant', 'Note saved. You can find it under Notes.');
     } catch (err) {
       setError(
@@ -389,6 +398,7 @@ export function AssistantPanel() {
     if (!orgId || pending.length === 0) return;
     setBusyId('all');
     setError(null);
+    let appliedAny = false;
     try {
       const token = await getToken();
       if (!token) throw new Error('Not authenticated');
@@ -398,12 +408,14 @@ export function AssistantPanel() {
         const updated = await approveAssistantProposal(proposal.id, token, orgId);
         if (updated.status === 'EXECUTED') {
           applied[proposal.id] = 'Applied successfully.';
+          appliedAny = true;
         } else if (updated.status === 'APPROVED') {
           const outcome = await executeAssistantProposal(proposal.id, token, orgId);
           if (outcome.status === 'EXECUTED') {
             applied[proposal.id] = outcome.idempotent
               ? 'Already applied earlier.'
               : 'Applied successfully.';
+            appliedAny = true;
           }
         } else if (updated.status === 'FAILED') {
           failedMessages.push(
@@ -429,6 +441,9 @@ export function AssistantPanel() {
         setProposals(refreshed);
       }
     } finally {
+      if (appliedAny) {
+        await revalidateAfterAssistantWrite(mutateCache);
+      }
       setBusyId(null);
     }
   };

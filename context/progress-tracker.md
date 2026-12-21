@@ -13,6 +13,47 @@ Update this file after every meaningful implementation change.
 
 ## Completed
 
+- **2026-12-21 — Assistant-approved sales now reflect on Sales and Home
+  (branch `fix/assistant-sales-sync`, rollback tag
+  `pre-assistant-sales-sync-fix-backup` at `1a5b5c5`).** Full record:
+  `docs/assistant-sales-sync-progress-tracker.md`.
+  - **Root cause (confirmed):** after an assistant write executed, nothing
+    invalidated the SWR cache behind the Sales/Transactions list, the Home
+    dashboard and Finance. With `SWRProvider`'s global
+    `dedupingInterval: 15000` and `revalidateOnFocus: false`, revisiting a
+    recently fetched screen kept the old sales total/ledger visible — the
+    backend ledger was correct (executed proposals had matching `SALE` rows).
+  - **Root cause (latent hole, hardened):** an approval could remain `APPROVED`
+    with no `errorMessage` when execution failed before the executor's `try`
+    block (args hash, unknown tool, policy/flag, audit-start) or when context
+    building failed; `AssistantService.approve` swallowed that error and
+    returned the `APPROVED` proposal.
+  - **Fix:** `revalidateAfterAssistantWrite()` (`lib/assistant-refresh.ts`)
+    calls `mutate(() => true)` after every successful execution in
+    `AssistantPanel` (approve→executed, execute, note save, confirm all) and
+    in `/assistant/history` Retry; an `APPROVED`-but-not-applied approve now
+    shows an explicit alert. Backend: context is built before approval, and
+    every post-approval failure is persisted `FAILED` with `errorMessage` and
+    an `execute_failed` audit row (plus a `markFailed` safety net that never
+    overwrites `EXECUTED`).
+  - **Coverage:** executor/symptoms unit tests (hash, policy, unknown tool,
+    `markFailed`, context ordering), new `AssistantPanel.spec.tsx` (approve,
+    retry, approved-not-applied) and `assistant-refresh.spec.ts`, plus an
+    `assistant-lifecycle` e2e that approves a sale and asserts it is in
+    `GET /transactions` and counted on `GET /analytics/dashboard`. Two stale
+    e2e expectations for the old two-step approve→execute contract were
+    updated to the shipped atomic flow.
+  - **Verified (2026-12-21):** all typechecks, `format:check`, `pnpm lint`,
+    theme tests + generated CSS diff, frontend 546/546, admin 12/12,
+    backend e2e 39/39 (real Postgres 16), `pnpm build` 5/5. Backend unit
+    1048/1049 — the only failure is the pre-existing gateway allowlist guard
+    (`bedrock/us.amazon.nova-2-lite-v1:0` is not in the spike-verified list);
+    left untouched because verifying it needs AWS credentials / a product
+    decision (see tracker §5). Related but out-of-scope follow-ups: Chemist
+    batch/stock mismatch, Restaurant `/finance` direct-sale revenue mix, and
+    production tax-column schema drift.
+  - **Rollback:** code-only; `git switch main` / `git revert <fix commit>`
+    / tag `pre-assistant-sales-sync-fix-backup` (no migrations/data changes).
 - **Stage 1 — Foundation Layer**:
   1. **Monorepo & project structure** — Initialised Next.js (frontend) and
      NestJS (backend) in a monorepo. Configured TypeScript strict mode, ESLint,

@@ -3,9 +3,10 @@
 import { useState } from 'react';
 import Link from 'next/link';
 import { useAuth } from '@clerk/nextjs';
-import useSWR from 'swr';
+import useSWR, { useSWRConfig } from 'swr';
 import { ArrowLeft, History, Loader2 } from 'lucide-react';
 import { useMyOrganization } from '@/hooks/useMyOrganization';
+import { revalidateAfterAssistantWrite } from '@/lib/assistant-refresh';
 import {
   executeAssistantProposal,
   listAssistantProposals,
@@ -25,6 +26,7 @@ export default function AssistantApprovalHistoryPage() {
   const { getToken } = useAuth();
   const { membership } = useMyOrganization();
   const orgId = membership?.organization.id;
+  const { mutate: mutateCache } = useSWRConfig();
 
   const [filter, setFilter] = useState<'ALL' | AssistantProposalStatus>('ALL');
   const [busyId, setBusyId] = useState<string | null>(null);
@@ -62,6 +64,7 @@ export default function AssistantApprovalHistoryPage() {
           ? 'Already applied earlier.'
           : 'Applied successfully.',
       }));
+      await revalidateAfterAssistantWrite(mutateCache);
       await mutate();
     } catch (err) {
       setError(

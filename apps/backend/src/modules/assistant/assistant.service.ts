@@ -214,10 +214,12 @@ export class AssistantService {
     userId: string,
     isImpersonated = false,
   ): Promise<PublicProposal & { execution?: ExecutionResult }> {
+    // Build the trusted context before spending the approval: if this fails,
+    // the proposal is still PROPOSED and the user can retry the approval.
+    const ctx = await this.context.build(organizationId, userId, isImpersonated);
     // S3 fix: approve AND execute atomically in a single user tap.
     // No need for a separate Apply button — the approval IS the trigger.
     const approved = await this.proposals.approve(organizationId, id, userId);
-    const ctx = await this.context.build(organizationId, userId, isImpersonated);
     try {
       const execution = await this.executor.execute(organizationId, ctx, approved.id);
       // Re-fetch the proposal now that it's EXECUTED so the returned status is correct.
@@ -227,8 +229,27 @@ export class AssistantService {
         execution,
       };
     } catch (err) {
-      // Execution failed: return the approved-but-failed proposal with the error.
-      const failed = await this.proposals.getScoped(organizationId, approved.id);
+      // The executor records FAILED for every post-approval failure. If an
+      // unexpected error escaped before that happened, record the failure here
+      // too so a proposal can never stay silently APPROVED without applying.
+      let failed = await this.proposals.getScoped(organizationId, approved.id);
+      if (failed?.status === 'APPROVED') {
+        try {
+          await this.executor.markFailed(organizationId, approved.id, err);
+          failed = await this.proposals.getScoped(organizationId, approved.id);
+        } catch (markError) {
+          this.logger.error(
+            `Could not mark assistant proposal ${approved.id} FAILED: ${
+              markError instanceof Error ? markError.message : String(markError)
+            }`,
+          );
+        }
+      }
+      this.logger.warn(
+        `Assistant proposal ${approved.id} (${approved.tool}) failed: ${
+          err instanceof Error ? err.message : String(err)
+        }`,
+      );
       return {
         ...toPublicProposal(failed ?? approved),
         execution: undefined,

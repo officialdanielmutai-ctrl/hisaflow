@@ -99,7 +99,7 @@ describe('AssistantExecutorService', () => {
   });
 
   it('refuses to execute when the approved arguments were changed', async () => {
-    const { service, commit } = build({
+    const { service, db, commit } = build({
       proposal: proposalRow({ argsHash: 'tampered' }),
     });
 
@@ -107,6 +107,70 @@ describe('AssistantExecutorService', () => {
       service.execute('org_1', CTX, 'prop_1'),
     ).rejects.toBeInstanceOf(BadRequestException);
     expect(commit).not.toHaveBeenCalled();
+    expect(db.assistantProposal.update).toHaveBeenCalledWith({
+      where: { id: 'prop_1' },
+      data: expect.objectContaining({
+        status: 'FAILED',
+        errorMessage: expect.stringContaining('changed after approval'),
+      }),
+    });
+  });
+
+  it('marks an approved proposal FAILED when policy rejects it at execution time', async () => {
+    const { service, db, policy, commit, audit } = build();
+    policy.assertToolAllowed.mockRejectedValueOnce(
+      new ForbiddenException('Your role cannot use "create_note".'),
+    );
+
+    await expect(
+      service.execute('org_1', CTX, 'prop_1'),
+    ).rejects.toBeInstanceOf(ForbiddenException);
+
+    expect(commit).not.toHaveBeenCalled();
+    expect(db.assistantProposal.update).toHaveBeenCalledWith({
+      where: { id: 'prop_1' },
+      data: expect.objectContaining({
+        status: 'FAILED',
+        errorMessage: 'Your role cannot use "create_note".',
+      }),
+    });
+    expect(audit.record).toHaveBeenCalledWith(
+      expect.objectContaining({ action: 'execute_failed' }),
+    );
+  });
+
+  it('marks an approved proposal FAILED when its tool is no longer registered', async () => {
+    const { service, db, registry, commit } = build();
+    registry.assertKnown.mockImplementation(() => {
+      throw new BadRequestException('Unknown tool "create_note".');
+    });
+
+    await expect(
+      service.execute('org_1', CTX, 'prop_1'),
+    ).rejects.toBeInstanceOf(BadRequestException);
+
+    expect(commit).not.toHaveBeenCalled();
+    expect(db.assistantProposal.update).toHaveBeenCalledWith({
+      where: { id: 'prop_1' },
+      data: expect.objectContaining({ status: 'FAILED' }),
+    });
+  });
+
+  it('markFailed only terminalises an APPROVED proposal and never overwrites EXECUTED', async () => {
+    const approved = build();
+    await approved.service.markFailed('org_1', 'prop_1', new Error('context failed'));
+    expect(approved.db.assistantProposal.update).toHaveBeenCalledWith({
+      where: { id: 'prop_1' },
+      data: { status: 'FAILED', errorMessage: 'context failed' },
+    });
+    expect(approved.commit).not.toHaveBeenCalled();
+
+    const executed = build({
+      proposal: proposalRow({ status: 'EXECUTED', resultJson: '{"id":"note_1"}' }),
+    });
+    await executed.service.markFailed('org_1', 'prop_1', new Error('late error'));
+    expect(executed.db.assistantProposal.update).not.toHaveBeenCalled();
+    expect(executed.commit).not.toHaveBeenCalled();
   });
 
   it('returns the stored result for an already-executed proposal (idempotent)', async () => {

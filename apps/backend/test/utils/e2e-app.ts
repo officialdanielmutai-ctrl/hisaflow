@@ -7,6 +7,7 @@ import { CoreModule } from '../../src/core/core.module';
 import { ClerkAuthGuard } from '../../src/core/guards/clerk-auth.guard';
 import { PrismaService } from '../../src/infrastructure/prisma.service';
 import { AlertsService } from '../../src/modules/alerts/alerts.service';
+import { AnalyticsModule } from '../../src/modules/analytics/analytics.module';
 import { AssistantModule } from '../../src/modules/assistant/assistant.module';
 import { FinanceModule } from '../../src/modules/finance/finance.module';
 import { InvoicesModule } from '../../src/modules/invoices/invoices.module';
@@ -42,6 +43,7 @@ export async function createE2eApp(): Promise<INestApplication> {
       CoreModule,
       DatabaseModule,
       EntitlementsModule,
+      AnalyticsModule,
       AssistantModule,
       FinanceModule,
       InvoicesModule,

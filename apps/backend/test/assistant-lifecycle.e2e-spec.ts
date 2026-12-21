@@ -255,7 +255,7 @@ describe('Assistant governed write path (e2e, real Postgres)', () => {
     expect(note?.title).toBe('Call the plumber tomorrow');
   });
 
-  it('does not mutate until an approved proposal is executed, and is idempotent', async () => {
+  it('approves and executes atomically without mutating beforehand, and is idempotent', async () => {
     const { org, owner, item } = await seedOrg('Write', 'DUKA');
 
     const proposed = await request(app, '/assistant/proposals', {
@@ -293,15 +293,11 @@ describe('Assistant governed write path (e2e, real Postgres)', () => {
       userId: owner.id,
     });
     expect(approved.status).toBe(201);
-    expect(approved.body.proposal.status).toBe('APPROVED');
-
-    const executed = await request(app, `/assistant/proposals/${proposalId}/execute`, {
-      method: 'POST',
-      orgId: org.id,
-      userId: owner.id,
+    expect(approved.body.proposal.status).toBe('EXECUTED');
+    expect(approved.body.proposal.execution).toMatchObject({
+      status: 'EXECUTED',
+      idempotent: false,
     });
-    expect(executed.status).toBe(201);
-    expect(executed.body).toMatchObject({ status: 'EXECUTED', idempotent: false });
 
     expect(
       (await prisma.db.inventoryItem.findUniqueOrThrow({ where: { id: item.id } })).quantity.toString(),
@@ -321,6 +317,51 @@ describe('Assistant governed write path (e2e, real Postgres)', () => {
     expect(await prisma.db.inventoryTransaction.count()).toBe(1);
   });
 
+  it('lists an assistant-approved sale in transactions and counts it on the dashboard', async () => {
+    const { org, owner, item } = await seedOrg('AssistantSaleVisibility', 'DUKA');
+
+    const proposed = await request(app, '/assistant/proposals', {
+      method: 'POST',
+      orgId: org.id,
+      userId: owner.id,
+      body: { tool: 'record_sale', args: { itemId: item.id, quantity: 3 } },
+    });
+    expect(proposed.status).toBe(201);
+    const proposalId = proposed.body.proposal.id as string;
+
+    const approved = await request(app, `/assistant/proposals/${proposalId}/approve`, {
+      method: 'POST',
+      orgId: org.id,
+      userId: owner.id,
+    });
+    expect(approved.status).toBe(201);
+    expect(approved.body.proposal.status).toBe('EXECUTED');
+
+    const ledger = await prisma.db.inventoryTransaction.findFirstOrThrow({
+      where: { organizationId: org.id, itemId: item.id, type: 'SALE' },
+    });
+    expect(Number(ledger.quantityChange)).toBe(-3);
+
+    // The two screens the user checks after approving must see the sale: the
+    // list endpoint behind Sales (/transactions) and the Home dashboard KPIs.
+    const transactions = await request(app, '/transactions', {
+      orgId: org.id,
+      userId: owner.id,
+    });
+    expect(transactions.status).toBe(200);
+    expect(transactions.body).toContainEqual(
+      expect.objectContaining({ id: ledger.id, type: 'SALE', quantity: -3 }),
+    );
+
+    const dashboard = await request(app, '/analytics/dashboard', {
+      orgId: org.id,
+      userId: owner.id,
+    });
+    expect(dashboard.status).toBe(200);
+    expect(dashboard.body.kpis.todaySales).toBe(360);
+    expect(dashboard.body.selectedPeriod.salesTotal).toBe(360);
+  });
+
   it('refuses to execute approved arguments that changed after approval', async () => {
     const { org, owner, item } = await seedOrg('Immutable', 'DUKA');
 
@@ -331,10 +372,11 @@ describe('Assistant governed write path (e2e, real Postgres)', () => {
       body: { tool: 'record_sale', args: { itemId: item.id, quantity: 3 } },
     });
     const proposalId = proposed.body.proposal.id as string;
-    await request(app, `/assistant/proposals/${proposalId}/approve`, {
-      method: 'POST',
-      orgId: org.id,
-      userId: owner.id,
+    // Model an approval whose execution has not happened yet, then tamper with
+    // the payload out-of-band. (A normal approve already executes atomically.)
+    await prisma.db.assistantProposal.update({
+      where: { id: proposalId },
+      data: { status: 'APPROVED', decidedAt: new Date(), decidedBy: owner.id },
     });
 
     // Tamper with the approved payload out-of-band.
@@ -350,6 +392,11 @@ describe('Assistant governed write path (e2e, real Postgres)', () => {
     });
     expect(executed.status).toBe(400);
     expect(await prisma.db.inventoryTransaction.count()).toBe(0);
+    const failed = await prisma.db.assistantProposal.findUniqueOrThrow({
+      where: { id: proposalId },
+    });
+    expect(failed.status).toBe('FAILED');
+    expect(failed.errorMessage).toContain('changed after approval');
   });
 
   it('isolates proposals across tenants', async () => {
