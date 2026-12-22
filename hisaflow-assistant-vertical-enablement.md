@@ -44,6 +44,12 @@ to apply to **every** vertical, not the guest house alone.
 | Cross-vertical inventory | `tools/assistant-tools.service.ts` | `create_inventory_item`, `update_inventory_item`, shared `record_purchase` and shared `record_wastage` are now available to **every** business type (no `verticals` filter). Domain-specific sale paths stay gated: `record_sale`, `record_wholesale_sale`, `add_consumption`, `issue_equipment`, `record_supply_issue`. |
 | Stock prompt example | `agent/assistant-agent.service.ts` | Adds a concrete “add a new item, 20 bags of unga” → `create_inventory_item` / `record_purchase` example so weaker models pick the right tool. |
 
+> **Update 2026-12-23:** `record_sale` is now also offered to **ISP** for one-off
+> hardware/supply counter sales (e.g. grounding wire). Guest house keeps
+> `add_consumption`, school `record_supply_issue`, and wholesale
+> `record_wholesale_sale` / `record_bulk_sale` as their domain-specific sale
+> paths. See `hisaflow-assistant-isp-vertical.md`.
+
 The kill switch is preserved: inserting (or flipping) an explicit
 `feature_flags` row with `enabled = false` still disables the capability for a
 global, business-type or organization scope. The single governed write path is
@@ -72,8 +78,9 @@ Local gates:
 
 - The live-model shadow/eval run still needs the configured `hisaflow-assistant`
   gateway in staging.
-- `record_sale` deliberately remains vertical-gated (wholesale, guest house, ISP
-  and school have domain-specific sale paths). If the owner wants a generic sale
-  tool in those verticals, it should be a separate, reviewed decision.
+- `record_sale` remains vertical-gated: DUKA, MINI_MART, RESTAURANT, CHEMIST and
+  ISP use it; wholesale (`record_wholesale_sale` / `record_bulk_sale`), guest
+  house (`add_consumption`) and school (`record_supply_issue`) have their own
+  sale paths. ISP was added on 2026-12-23 for one-off hardware/supply sales.
 - An admin UI for the feature flags is still a follow-up; today the rows are
   managed directly.

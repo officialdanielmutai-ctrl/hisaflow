@@ -51,10 +51,16 @@ describe('AssistantModule wiring', () => {
     const names = tools.map((tool) => tool.name);
     expect(names).toContain('issue_equipment');
     expect(names).toContain('search_inventory');
-    // Retail-only tools must not leak into an ISP org.
-    expect(names).not.toContain('record_sale');
+    // ISP can report one-off stock/hardware sales through the shared sale tool.
+    expect(names).toContain('record_sale');
+    // ISP P1 duties: router visibility/testing/actions and fleet revenue.
+    expect(names).toContain('list_routers');
+    expect(names).toContain('test_router');
+    expect(names).toContain('router_suspend');
+    expect(names).toContain('router_reconnect');
+    expect(names).toContain('get_fleet_revenue');
     expect(tools.filter((tool) => tool.verticals?.includes('ISP'))).toHaveLength(
-      19,
+      25,
     );
   });
 
@@ -63,6 +69,9 @@ describe('AssistantModule wiring', () => {
     expect(names).toContain('record_sale');
     expect(names).not.toContain('issue_equipment');
     expect(names).not.toContain('create_booking');
+    // ISP-only router/fleet tools must not leak into retail.
+    expect(names).not.toContain('test_router');
+    expect(names).not.toContain('get_fleet_revenue');
   });
 
   it('offers guest-house tools only to a guest-house org', () => {

@@ -13,6 +13,37 @@ Update this file after every meaningful implementation change.
 
 ## Completed
 
+- **2026-12-23 — Assistant vertical duty parity, incl. ISP stock-sale and P1
+  tools (branch `fix/assistant-vertical-duty-parity`, rollback tag
+  `pre-assistant-vertical-duty-fix-backup` at `317bc6e`).** Full record:
+  `docs/assistant-vertical-duty-parity-progress-tracker.md`.
+  - **Root finding (live evidence):** the ISP assistant answered "report a
+    sale of 30 metres of the grounding wire" with "we don't have a direct tool
+    to record sales of inventory items …"; an earlier identical request
+    produced the wrong `record_purchase` proposal. `record_sale` was gated to
+    DUKA/MINI_MART/RESTAURANT/CHEMIST only. `assistant_unsupported_intents`
+    also showed the same ISP sale request twice and a guest-house "how many
+    customers have we had so far?" request.
+  - **Fix:** widened shared `record_sale` to ISP (one-off hardware/supply
+    sales; `issue_equipment` stays the subscriber-linked path). Added the
+    missing ISP P1 tools: `list_routers`, `test_router`, `router_suspend`,
+    `router_reconnect`, `get_fleet_revenue` (read of the ISP dashboard summary,
+    now extracted to `isp/isp-dashboard.ts` and shared with
+    `IspController`). Router actions refuse unlinked subscribers and throw on
+    a failed router result so the proposal ends FAILED. Added guest-house
+    `list_guests` (total guest count). Added per-vertical duty-routing
+    guidance to the agent prompt for all 8 business types. Frontend labels /
+    suggestions / destinations updated.
+  - **Audit:** every vertical checked against the approved backlog §4.3 —
+    all P0/P1 duties are covered after this change; remaining backlog items
+    are the P2 consent-gated communications (not built). Also fixed the
+    pre-existing rolling-30 `periodDays` time-of-day flake in
+    `FinanceService` (rounding gave 29 before midday EAT; the "Last 30 Days"
+    range now always reports 30).
+  - **Verified:** all typechecks, `format:check`, `pnpm lint`, theme 14/14 +
+    CSS unchanged, frontend 547/547, admin 12/12, backend e2e 41/41,
+    backend unit 1065/1066 (only the pre-existing gateway allowlist failure),
+    `pnpm build` 5/5. Rollback is code-only; no migrations.
 - **2026-12-22 — Chemist assistant sales now surface an approval and apply
   (branch `fix/chemist-assistant-sale-proposal`, rollback tag
   `pre-chemist-assistant-sale-fix-backup` at `fa6ac76`).** Full record:

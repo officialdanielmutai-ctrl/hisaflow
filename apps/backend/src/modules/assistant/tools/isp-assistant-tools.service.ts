@@ -13,6 +13,8 @@ import { WorkOrdersService } from '../../isp/work-orders/work-orders.service';
 import { TicketsService } from '../../isp/tickets/tickets.service';
 import { IspInvoicesService } from '../../isp/invoices/isp-invoices.service';
 import { EquipmentService } from '../../isp/equipment/equipment.service';
+import { RoutersService } from '../../isp/routers/routers.service';
+import { getIspDashboardSummary } from '../../isp/isp-dashboard';
 import type { AssistantToolProvider, ToolDefinition } from '../tool.types';
 import {
   asEnum,
@@ -75,6 +77,7 @@ export class IspAssistantToolsService implements AssistantToolProvider {
     private readonly tickets: TicketsService,
     private readonly invoices: IspInvoicesService,
     private readonly equipment: EquipmentService,
+    private readonly routers: RoutersService,
   ) {}
 
   all(): ToolDefinition[] {
@@ -86,6 +89,8 @@ export class IspAssistantToolsService implements AssistantToolProvider {
       this.listWorkOrders(),
       this.listOverdueSubscribers(),
       this.listOpenTickets(),
+      this.listRouters(),
+      this.getFleetRevenue(),
       // writes
       this.createSubscriber(),
       this.assignPlan(),
@@ -100,6 +105,9 @@ export class IspAssistantToolsService implements AssistantToolProvider {
       this.transitionWorkOrder('complete_work_order', 'Complete', WorkOrderStatus.COMPLETED),
       this.createTicket(),
       this.resolveTicket(),
+      this.testRouter(),
+      this.routerAction('router_suspend', 'Suspend', SubscriberStatus.SUSPENDED, 'high'),
+      this.routerAction('router_reconnect', 'Reconnect', SubscriberStatus.ACTIVE, 'medium'),
     ];
   }
 
@@ -114,6 +122,9 @@ export class IspAssistantToolsService implements AssistantToolProvider {
         status: true,
         connectionType: true,
         planId: true,
+        routerId: true,
+        routerAccountRef: true,
+        router: { select: { id: true, label: true } },
         plan: {
           select: {
             id: true,
@@ -1050,6 +1061,184 @@ export class IspAssistantToolsService implements AssistantToolProvider {
           asString(args.ticketId, 'ticketId', 100),
           TicketStatus.RESOLVED,
         );
+      },
+    };
+  }
+
+  // ── read: routers ───────────────────────────────────────────────────────
+  private listRouters(): ToolDefinition {
+    return {
+      name: 'list_routers',
+      description:
+        'List the ISP MikroTik routers (id, label, host, connection status, last test time/error and subscriber count). Read-only. Use this to find the router ID before test_router. Never exposes router passwords.',
+      kind: 'read',
+      riskLevel: 'low',
+      verticals: ISP,
+      parameters: {
+        type: 'object',
+        properties: {
+          limit: { type: 'number', description: 'Maximum routers to return (default 20).' },
+        },
+        required: [],
+        additionalProperties: false,
+      },
+      execute: async (raw, ctx) => {
+        const limit = asLimit(asRecord(raw).limit, 20);
+        const routers = await this.routers.findAll(ctx.organizationId);
+        return routers.slice(0, limit).map((router) => ({
+          id: router.id,
+          label: router.label,
+          host: router.host,
+          port: router.port,
+          connectionStatus: router.connectionStatus,
+          lastTestedAt: router.lastTestedAt,
+          lastError: router.lastError,
+          subscriberCount: router._count.subscribers,
+        }));
+      },
+    };
+  }
+
+  // ── read: ISP dashboard revenue / fleet summary ─────────────────────────
+  private getFleetRevenue(): ToolDefinition {
+    return {
+      name: 'get_fleet_revenue',
+      description:
+        'Report the ISP dashboard figures for the current calendar month: collected subscriber invoice payments (monthlyRevenue) and the comparison with last month, the last 7 days of revenue, subscriber counts and active rate, open tickets and scheduled work orders. Read-only. Use for "how much did we make this month?" or "how is the ISP doing?". The revenue figure follows the ISP metrics definition (collected subscriber invoice payments); one-off stock/hardware sales are shown separately by get_sales_report (stockRevenue). Never invent a number.',
+      kind: 'read',
+      riskLevel: 'low',
+      verticals: ISP,
+      parameters: {
+        type: 'object',
+        properties: {},
+        required: [],
+        additionalProperties: false,
+      },
+      execute: async (_raw, ctx) => {
+        const summary = await getIspDashboardSummary(this.prisma, ctx.organizationId);
+        return {
+          ...summary,
+          revenueBasis:
+            'Collected payments on subscriber invoices this month (voided invoices excluded). One-off stock/hardware sales are not included here; use get_sales_report for stockRevenue.',
+        };
+      },
+    };
+  }
+
+  // ── write: test a router connection ─────────────────────────────────────
+  private testRouter(): ToolDefinition {
+    return {
+      name: 'test_router',
+      description:
+        'Test the live connection to an ISP MikroTik router (checks API-SSL reachability and updates the router connection status/last error). Requires approval. Get the router ID from list_routers. Does not change subscriber service.',
+      kind: 'write',
+      riskLevel: 'low',
+      roles: STAFF_ROLES,
+      verticals: ISP,
+      parameters: {
+        type: 'object',
+        properties: { routerId: { type: 'string' } },
+        required: ['routerId'],
+        additionalProperties: false,
+      },
+      buildProposal: async (raw, ctx) => {
+        const routerId = asString(asRecord(raw).routerId, 'routerId', 100);
+        const router = await this.prisma.db.router.findFirst({
+          where: { id: routerId, organizationId: ctx.organizationId },
+          select: {
+            id: true,
+            label: true,
+            host: true,
+            connectionStatus: true,
+            lastTestedAt: true,
+            lastError: true,
+          },
+        });
+        if (!router) {
+          throw new BadRequestException(
+            'No matching router in this organization.',
+          );
+        }
+        return {
+          args: { routerId: router.id },
+          summary: `Test connection to router ${router.label} (${router.host})`,
+          diff: {
+            router: { before: router.label, after: router.host },
+            connectionStatus: { before: router.connectionStatus, after: 'Test on approval' },
+          },
+          riskLevel: 'low',
+        };
+      },
+      commit: async (raw, ctx) => {
+        const args = asRecord(raw);
+        return this.routers.testConnection(
+          ctx.organizationId,
+          asString(args.routerId, 'routerId', 100),
+        );
+      },
+    };
+  }
+
+  // ── write: live router suspend / reconnect ──────────────────────────────
+  private routerAction(
+    name: 'router_suspend' | 'router_reconnect',
+    verb: string,
+    afterStatus: SubscriberStatus,
+    riskLevel: 'medium' | 'high',
+  ): ToolDefinition {
+    return {
+      name,
+      description: `${verb} a subscriber at the router (live MikroTik action; the subscriber must already be linked to a router). Requires approval. Use search_subscribers to find the subscriber ID. ${
+        name === 'router_suspend'
+          ? 'To change only the billing status, use suspend_subscriber instead.'
+          : 'To change only the billing status, use reactivate_subscriber instead.'
+      }`,
+      kind: 'write',
+      riskLevel,
+      roles: MANAGER_ROLES,
+      verticals: ISP,
+      parameters: {
+        type: 'object',
+        properties: { subscriberId: { type: 'string' } },
+        required: ['subscriberId'],
+        additionalProperties: false,
+      },
+      buildProposal: async (raw, ctx) => {
+        const subscriberId = asString(asRecord(raw).subscriberId, 'subscriberId', 100);
+        const subscriber = await this.findSubscriber(
+          ctx.organizationId,
+          subscriberId,
+        );
+        if (!subscriber.routerId || !subscriber.routerAccountRef) {
+          throw new BadRequestException(
+            `${subscriber.name} has no router linked. Link a router and account reference on the subscriber screen before using ${name}.`,
+          );
+        }
+        return {
+          args: { subscriberId: subscriber.id },
+          summary: `${verb} ${subscriber.name} at the router${
+            subscriber.router?.label ? ` (${subscriber.router.label})` : ''
+          }`,
+          diff: { status: { before: subscriber.status, after: afterStatus } },
+          riskLevel,
+        };
+      },
+      commit: async (raw, ctx) => {
+        const subscriberId = asString(
+          asRecord(raw).subscriberId,
+          'subscriberId',
+          100,
+        );
+        const result =
+          name === 'router_suspend'
+            ? await this.subscribers.routerSuspend(ctx.organizationId, subscriberId)
+            : await this.subscribers.routerReconnect(ctx.organizationId, subscriberId);
+        if (!result.success) {
+          throw new BadRequestException(
+            result.error ?? 'The router action could not be completed.',
+          );
+        }
+        return result;
       },
     };
   }

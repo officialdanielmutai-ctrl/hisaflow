@@ -12,6 +12,23 @@ import type { AgentCompletion, AgentMessage, AgentResult, AgentToolCall } from '
 export const MAX_TOOL_CALLS_PER_TURN = 8;
 
 /**
+ * Short, vertical-specific routing hints. The registry still decides which
+ * tools exist; this only tells the model which of the offered tools owns a
+ * duty, so a vertical's core job is not met with "I cannot do that" or a
+ * neighbouring tool. Keep every name here present in that vertical's tool set.
+ */
+const VERTICAL_DUTIES: Record<string, string> = {
+  ISP: 'ISP duties: adding a subscriber = create_subscriber; assigning a plan = assign_plan; billing = generate_subscriber_invoice (find the subscriber/invoice in list_subscriber_invoices); recording money received = record_subscriber_payment. Installing or issuing a router, ONT or cable to a subscriber = issue_equipment; a one-off counter sale of hardware or supplies (for example grounding wire) = record_sale. Revenue and fleet questions = get_fleet_revenue (dashboard collected invoice payments) or get_sales_report (period sales, stock revenue separately). Router checks = list_routers then test_router; cutting or restoring a subscriber\'s internet at the router = router_suspend / router_reconnect (only when the subscriber has a linked router); billing-status changes = suspend_subscriber / reactivate_subscriber. Field jobs = create_work_order / start_work_order / complete_work_order; support = create_ticket / resolve_ticket; overdue accounts = list_overdue_subscribers.',
+  GUEST_HOUSE: 'Guest-house duties: create_guest, create_room, update_room, create_booking, check_in_booking, check_out_booking, add_consumption, generate_booking_invoice, record_booking_payment and add_invoice_line_item. Mark a room clean/dirty with mark_room_clean / mark_room_dirty and report a fault with report_room_issue. Read first with get_arrivals_departures, list_bookings, list_rooms and get_booking_invoice; use list_guests for the guest book or a customer/guest count.',
+  SCHOOL: 'School duties: create_student / update_student, create_class / update_class, generate_fee_invoices, record_fee_payment, issue_fee_invoice / void_fee_invoice, and record_supply_issue for stock issued to students. Find IDs with search_students, list_classes, list_academic_terms, list_fee_invoices, list_fee_defaulters and get_fee_summary first.',
+  WHOLESALER: 'Wholesaler duties: record_wholesale_sale for a normal sale, record_bulk_sale for cartons/crates (resolve the packaging unit with list_packaging_units), record_credit_payment, create_tiered_price, list_debtors and get_top_sellers. Ask which packaging unit if an item has several.',
+  RESTAURANT: 'Restaurant duties: create_table_order, add_order_item, close_table_order, get_open_tables, record_recipe_consumption for a composite dish sold off-table (never record_sale a composite), record_sale for a plain item, update_menu_price, list_menu_items and get_menu_item_recipe. Use record_purchase / record_wastage for stock movements.',
+  CHEMIST: 'Chemist duties: record_sale for a dispensed item, receive_stock_batch when stock arrives with a batch/expiry, record_expiry_writeoff for expired stock, list_expiring_batches and get_drug_info. Create or update stock with create_inventory_item / update_inventory_item. Never give dosage or treatment advice.',
+  DUKA: 'Retail duties: record_sale for a sale, record_purchase for stock in, record_wastage for loss/damage, create_inventory_item / update_inventory_item / adjust_stock / add_inventory_variant for the catalogue, and record_expense / record_income for non-stock money.',
+  MINI_MART: 'Retail duties: record_sale for a sale, record_purchase for stock in, record_wastage for loss/damage, create_inventory_item / update_inventory_item / adjust_stock / add_inventory_variant for the catalogue, and record_expense / record_income for non-stock money.',
+};
+
+/**
  * The tool-calling agent loop (overhaul Duty 2, Section 3.3).
  *
  * Read/utility tools auto-run. Write/communicate tools only create proposals —
@@ -305,6 +322,7 @@ export class AssistantAgentService {
       'The user says "draft a note reminding me to call the plumber" — call create_note with title "Call the plumber" and the message as content, then tell them the note is ready for review. Do not paste the note as plain text.',
       'To report or record a sale, call record_sale with itemName (include any size or packaging unit mentioned, e.g. "Fresh milk 1L" or "tins of milk") and the quantity. When the user replies to a disambiguation question with a size or qualifier (like "1l"), combine it with the product from the previous turn (e.g. "Fresh milk 1L") and call record_sale immediately. Never call log_unsupported_intent just because an item name was ambiguous. Only call search_inventory first if the user is browsing or asking what is in stock rather than telling you what was sold. Calling record_sale only prepares a proposal — never reply "Sale recorded", "successfully recorded" or "done" unless you actually called record_sale in this turn, and never say a sale is recorded before the user taps Approve.',
       'A chat message such as "Apply sale" or "confirm" is not an approval. Only the user tapping the approval control on a proposal card applies it; never claim that you applied or recorded a sale from a chat instruction.',
+      ...(VERTICAL_DUTIES[ctx.businessType] ? [VERTICAL_DUTIES[ctx.businessType]] : []),
       'For a general inventory question, use the product name returned by list_inventory/search_inventory, not the variant label "Default". Keep the variant unit and quantity attached to the product that owns that variant.',
       'The user says "add a new item, 20 bags of unga" — call create_inventory_item with name, unit and quantity; to add stock to an existing item call record_purchase. Present the proposal; never say it is done before approval.',
       'When creating a product sold in multiple sizes/forms, use create_inventory_item with one distinct variants entry per size/form and its own unit, quantity, reorder level and prices. For an existing product, use add_inventory_variant only when the user explicitly asks to add a size/form. Never create a variant just to make a requested sale fit; if the requested unit/size is not in stock, explain the available variants and ask what the user wants.',

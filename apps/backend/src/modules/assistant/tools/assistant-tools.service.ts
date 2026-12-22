@@ -162,10 +162,10 @@ export class AssistantToolsService implements AssistantToolProvider {
       this.transactionTool({
         name: 'record_sale',
         description:
-          'Record a sale of an inventory item to a customer. Requires approval. You can pass itemName directly (e.g. "sugar", "unga", "milk", or brand name) and it will be resolved automatically, or pass itemId if already known.',
+          'Record a sale of an inventory item to a customer — including a one-off hardware or supply sale for an ISP (e.g. cable, router, grounding wire). Requires approval. You can pass itemName directly (e.g. "sugar", "unga", "milk", or brand name) and it will be resolved automatically, or pass itemId if already known.',
         type: TransactionTypeDto.SALE,
         direction: 'out',
-        verticals: ['DUKA', 'MINI_MART', 'RESTAURANT', 'CHEMIST'],
+        verticals: ['DUKA', 'MINI_MART', 'RESTAURANT', 'CHEMIST', 'ISP'],
       }),
       this.transactionTool({
         name: 'record_purchase',
@@ -357,7 +357,7 @@ export class AssistantToolsService implements AssistantToolProvider {
     return {
       name: 'get_sales_report',
       description:
-        'Report recorded sales revenue for a period. Revenue includes stock sales for retail/restaurant businesses, room and ISP invoice payments, and school fee collections plus stock sales for schools. The stock-specific count, units, average, credit totals, items and daily series are labelled separately. Read-only. Use for questions like “how were sales this week?”, “what sold best yesterday?” or “how much did we collect?”. Never invent a sales figure.',
+        'Report recorded sales revenue for a period. Revenue includes stock sales for retail/restaurant businesses, room and ISP invoice payments, and school fee collections plus stock sales for schools. For an ISP, the top-line revenue is collected subscriber payments; one-off stock/hardware sales are reported separately in stockRevenue and topItems. The stock-specific count, units, average, credit totals, items and daily series are labelled separately. Read-only. Use for questions like “how were sales this week?”, “what sold best yesterday?” or “how much did we collect?”. Never invent a sales figure.',
       kind: 'read',
       riskLevel: 'low',
       parameters: {

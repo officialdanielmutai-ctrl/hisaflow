@@ -33,14 +33,23 @@ type MockFn = jest.Mock;
 interface Harness {
   service: IspAssistantToolsService;
   db: {
-    subscriber: { findFirst: MockFn; findMany: MockFn };
+    subscriber: { findFirst: MockFn; findMany: MockFn; count: MockFn };
     servicePlan: { findFirst: MockFn; findMany: MockFn };
     invoice: { findFirst: MockFn; findMany: MockFn };
     inventoryItem: { findFirst: MockFn };
-    workOrder: { findFirst: MockFn; findMany: MockFn };
-    ticket: { findFirst: MockFn; findMany: MockFn };
+    workOrder: { findFirst: MockFn; findMany: MockFn; count: MockFn };
+    ticket: { findFirst: MockFn; findMany: MockFn; count: MockFn };
+    router: { findFirst: MockFn };
+    payment: { findMany: MockFn };
   };
-  subscribers: { create: MockFn; update: MockFn; updateStatus: MockFn };
+  subscribers: {
+    create: MockFn;
+    update: MockFn;
+    updateStatus: MockFn;
+    routerSuspend: MockFn;
+    routerReconnect: MockFn;
+  };
+  routers: { findAll: MockFn; testConnection: MockFn };
   workOrders: { create: MockFn; transition: MockFn };
   tickets: { create: MockFn; transition: MockFn };
   invoices: { generateForSubscriber: MockFn; recordPayment: MockFn };
@@ -53,6 +62,7 @@ function build(): Harness {
     subscriber: {
       findFirst: jest.fn(async () => null as unknown),
       findMany: jest.fn(async () => [] as unknown[]),
+      count: jest.fn(async () => 0),
     },
     servicePlan: {
       findFirst: jest.fn(async () => null as unknown),
@@ -66,16 +76,26 @@ function build(): Harness {
     workOrder: {
       findFirst: jest.fn(async () => null as unknown),
       findMany: jest.fn(async () => [] as unknown[]),
+      count: jest.fn(async () => 0),
     },
     ticket: {
       findFirst: jest.fn(async () => null as unknown),
       findMany: jest.fn(async () => [] as unknown[]),
+      count: jest.fn(async () => 0),
     },
+    router: { findFirst: jest.fn(async () => null as unknown) },
+    payment: { findMany: jest.fn(async () => [] as unknown[]) },
   };
   const subscribers = {
     create: jest.fn(async () => ({ id: 'sub_new' })),
     update: jest.fn(async () => ({ id: 'sub_1' })),
     updateStatus: jest.fn(async () => ({ id: 'sub_1' })),
+    routerSuspend: jest.fn(async () => ({ success: true, actionId: 'act_1' })),
+    routerReconnect: jest.fn(async () => ({ success: true, actionId: 'act_2' })),
+  };
+  const routers = {
+    findAll: jest.fn(async () => [] as unknown[]),
+    testConnection: jest.fn(async () => ({ success: true, latencyMs: 12 })),
   };
   const workOrders = {
     create: jest.fn(async () => ({ id: 'wo_1' })),
@@ -98,6 +118,7 @@ function build(): Harness {
     tickets as never,
     invoices as never,
     equipment as never,
+    routers as never,
   );
   const byName = (name: string): ToolDefinition => {
     const tool = service.all().find((entry) => entry.name === name);
@@ -112,6 +133,7 @@ function build(): Harness {
     tickets,
     invoices,
     equipment,
+    routers,
     byName,
   };
 }
@@ -136,9 +158,30 @@ describe('IspAssistantToolsService vertical gating', () => {
       'churn_subscriber',
       'generate_subscriber_invoice',
       'record_subscriber_payment',
+      'router_suspend',
+      'router_reconnect',
     ]) {
       expect(byName(name).roles).toEqual([AppRole.OWNER, AppRole.MANAGER]);
     }
+  });
+
+  it('offers router testing to staff and exposes the new ISP duties', () => {
+    const { service, byName } = build();
+    expect(byName('test_router').roles).toEqual([
+      AppRole.OWNER,
+      AppRole.MANAGER,
+      AppRole.STAFF,
+    ]);
+    const names = service.all().map((tool) => tool.name);
+    expect(names).toEqual(
+      expect.arrayContaining([
+        'list_routers',
+        'test_router',
+        'router_suspend',
+        'router_reconnect',
+        'get_fleet_revenue',
+      ]),
+    );
   });
 });
 
@@ -574,5 +617,173 @@ describe('IspAssistantToolsService tickets', () => {
       'tkt_1',
       TicketStatus.RESOLVED,
     );
+  });
+});
+
+describe('IspAssistantToolsService list_routers', () => {
+  it('lists scoped routers without credentials and applies the limit', async () => {
+    const h = build();
+    h.routers.findAll.mockResolvedValue([
+      {
+        id: 'r1',
+        label: 'Tower A',
+        host: '10.0.0.1',
+        port: 8729,
+        apiUsername: 'api-user',
+        connectionStatus: 'CONNECTED',
+        lastTestedAt: new Date('2026-12-01T00:00:00.000Z'),
+        lastError: null,
+        _count: { subscribers: 4 },
+      },
+      {
+        id: 'r2',
+        label: 'Tower B',
+        host: '10.0.0.2',
+        port: 8729,
+        apiUsername: 'api-user',
+        connectionStatus: 'DISCONNECTED',
+        lastTestedAt: null,
+        lastError: 'timeout',
+        _count: { subscribers: 0 },
+      },
+    ]);
+
+    const result = (await h.byName('list_routers').execute?.(
+      { limit: 1 },
+      CTX,
+    )) as Array<Record<string, unknown>>;
+
+    expect(h.routers.findAll).toHaveBeenCalledWith('org_1');
+    expect(result).toHaveLength(1);
+    expect(result[0]).toEqual({
+      id: 'r1',
+      label: 'Tower A',
+      host: '10.0.0.1',
+      port: 8729,
+      connectionStatus: 'CONNECTED',
+      lastTestedAt: new Date('2026-12-01T00:00:00.000Z'),
+      lastError: null,
+      subscriberCount: 4,
+    });
+    expect(JSON.stringify(result)).not.toContain('api-user');
+  });
+});
+
+describe('IspAssistantToolsService test_router', () => {
+  it('validates the router, shows the router/status diff and commits testConnection', async () => {
+    const h = build();
+    h.db.router.findFirst.mockResolvedValue({
+      id: 'r1',
+      label: 'Tower A',
+      host: '10.0.0.1',
+      connectionStatus: 'CONNECTED',
+      lastTestedAt: null,
+      lastError: null,
+    });
+    const tool = h.byName('test_router');
+
+    const draft = await tool.buildProposal?.({ routerId: 'r1' }, CTX);
+
+    expect(h.db.router.findFirst).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { id: 'r1', organizationId: 'org_1' },
+      }),
+    );
+    expect(draft?.summary).toContain('Tower A');
+    expect(draft?.diff).toEqual({
+      router: { before: 'Tower A', after: '10.0.0.1' },
+      connectionStatus: { before: 'CONNECTED', after: 'Test on approval' },
+    });
+
+    await tool.commit?.(draft?.args ?? {}, CTX);
+    expect(h.routers.testConnection).toHaveBeenCalledWith('org_1', 'r1');
+  });
+
+  it('refuses a router outside the organization', async () => {
+    const h = build();
+    await expect(
+      h.byName('test_router').buildProposal?.({ routerId: 'r_other' }, CTX),
+    ).rejects.toThrow('No matching router in this organization.');
+  });
+});
+
+describe('IspAssistantToolsService router actions', () => {
+  it('refuses a subscriber with no router linked', async () => {
+    const h = build();
+    h.db.subscriber.findFirst.mockResolvedValue(SUBSCRIBER);
+
+    await expect(
+      h.byName('router_suspend').buildProposal?.({ subscriberId: 'sub_1' }, CTX),
+    ).rejects.toThrow(/no router linked/i);
+  });
+
+  it('projects the router suspend status change and commits the router service', async () => {
+    const h = build();
+    h.db.subscriber.findFirst.mockResolvedValue({
+      ...SUBSCRIBER,
+      routerId: 'r1',
+      routerAccountRef: 'john@isp',
+      router: { id: 'r1', label: 'Tower A' },
+    });
+    const tool = h.byName('router_suspend');
+
+    const draft = await tool.buildProposal?.({ subscriberId: 'sub_1' }, CTX);
+
+    expect(draft?.summary).toContain('Tower A');
+    expect(draft?.riskLevel).toBe('high');
+    expect(draft?.diff).toEqual({
+      status: { before: SubscriberStatus.ACTIVE, after: SubscriberStatus.SUSPENDED },
+    });
+
+    await tool.commit?.(draft?.args ?? {}, CTX);
+    expect(h.subscribers.routerSuspend).toHaveBeenCalledWith('org_1', 'sub_1');
+  });
+
+  it('reconnects at the router through the subscriber service', async () => {
+    const h = build();
+    await h.byName('router_reconnect').commit?.({ subscriberId: 'sub_1' }, CTX);
+    expect(h.subscribers.routerReconnect).toHaveBeenCalledWith('org_1', 'sub_1');
+  });
+
+  it('throws when the router action reports failure so the proposal is not shown as applied', async () => {
+    const h = build();
+    h.subscribers.routerReconnect.mockResolvedValueOnce({
+      success: false,
+      error: 'Router unreachable',
+    });
+
+    await expect(
+      h.byName('router_reconnect').commit?.({ subscriberId: 'sub_1' }, CTX),
+    ).rejects.toThrow('Router unreachable');
+  });
+});
+
+describe('IspAssistantToolsService get_fleet_revenue', () => {
+  it('reports the same monthly revenue and fleet figures as the ISP dashboard', async () => {
+    const h = build();
+    h.db.subscriber.count
+      .mockResolvedValueOnce(3)
+      .mockResolvedValueOnce(2)
+      .mockResolvedValueOnce(1)
+      .mockResolvedValueOnce(0);
+    h.db.ticket.count.mockResolvedValue(1);
+    h.db.workOrder.count.mockResolvedValue(2);
+    h.db.payment.findMany.mockResolvedValue([
+      { amount: 2500, recordedAt: new Date() },
+    ]);
+
+    const result = (await h.byName('get_fleet_revenue').execute?.({}, CTX)) as {
+      monthlyRevenue: number;
+      subscribers: { total: number; active: number; activeRate: number };
+      openTickets: number;
+      scheduledWorkOrders: number;
+      revenueBasis: string;
+    };
+
+    expect(result.monthlyRevenue).toBe(2500);
+    expect(result.subscribers).toMatchObject({ total: 3, active: 2, activeRate: 67 });
+    expect(result.openTickets).toBe(1);
+    expect(result.scheduledWorkOrders).toBe(2);
+    expect(result.revenueBasis).toContain('Collected payments on subscriber invoices');
   });
 });

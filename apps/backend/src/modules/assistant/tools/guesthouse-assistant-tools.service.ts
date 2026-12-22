@@ -74,6 +74,7 @@ export class GuestHouseAssistantToolsService implements AssistantToolProvider {
     return [
       // reads
       this.searchGuests(),
+      this.listGuests(),
       this.listRooms(),
       this.listBookings(),
       this.getArrivalsDepartures(),
@@ -187,6 +188,57 @@ export class GuestHouseAssistantToolsService implements AssistantToolProvider {
           take: limit,
           select: { id: true, name: true, phone: true, email: true },
         });
+      },
+    };
+  }
+
+  // ── read: guest book / customer count ──────────────────────────────────
+  private listGuests(): ToolDefinition {
+    return {
+      name: 'list_guests',
+      description:
+        'List the guest-house guest book with a total guest count (id, name, phone, email, registration date and booking count). Read-only. Use for "how many guests/customers have we had?" or to browse guests. Use search_guests when a name or phone is already known.',
+      kind: 'read',
+      riskLevel: 'low',
+      verticals: GUEST_HOUSE,
+      parameters: {
+        type: 'object',
+        properties: {
+          limit: { type: 'number', description: 'Maximum guests to return (default 20, max 50).' },
+        },
+        required: [],
+        additionalProperties: false,
+      },
+      execute: async (raw, ctx) => {
+        const limit = asLimit(asRecord(raw).limit, 20);
+        const where = { organizationId: ctx.organizationId };
+        const [totalGuests, guests] = await Promise.all([
+          this.prisma.db.guest.count({ where }),
+          this.prisma.db.guest.findMany({
+            where,
+            orderBy: { createdAt: 'desc' },
+            take: limit,
+            select: {
+              id: true,
+              name: true,
+              phone: true,
+              email: true,
+              createdAt: true,
+              _count: { select: { bookings: true } },
+            },
+          }),
+        ]);
+        return {
+          totalGuests,
+          guests: guests.map((guest) => ({
+            id: guest.id,
+            name: guest.name,
+            phone: guest.phone,
+            email: guest.email,
+            createdAt: guest.createdAt,
+            bookings: guest._count.bookings,
+          })),
+        };
       },
     };
   }

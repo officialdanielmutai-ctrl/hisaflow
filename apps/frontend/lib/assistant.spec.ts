@@ -66,6 +66,26 @@ describe('assistant helpers', () => {
   it('labels ISP tools', () => {
     expect(toolLabel('generate_subscriber_invoice')).toBe('Generate invoice');
     expect(toolLabel('issue_equipment')).toBe('Issue equipment');
+    expect(toolLabel('get_fleet_revenue')).toBe('Fleet revenue');
+    expect(toolLabel('list_routers')).toBe('Routers');
+    expect(toolLabel('test_router')).toBe('Test router');
+    expect(toolLabel('router_suspend')).toBe('Router suspend');
+    expect(toolLabel('router_reconnect')).toBe('Router reconnect');
+  });
+
+  it('suggests the ISP router and fleet-revenue duties from the tool set', () => {
+    const suggestions = suggestionsForTools([
+      tool('get_fleet_revenue'),
+      tool('list_routers'),
+      tool('test_router'),
+      tool('router_suspend'),
+    ]);
+    expect(suggestions).toEqual([
+      'How much did we make this month?',
+      'Check my routers',
+      'Test my main router',
+      'Suspend a subscriber at the router',
+    ]);
   });
 
   it('generates guest-house suggestions from the guest-house tool set only', () => {
@@ -250,6 +270,14 @@ describe('proposalDestination', () => {
       href: '/bookings',
     });
     expect(proposalDestination('create_subscriber')).toEqual({
+      label: 'Subscribers',
+      href: '/subscribers',
+    });
+    expect(proposalDestination('test_router')).toEqual({
+      label: 'Settings',
+      href: '/settings',
+    });
+    expect(proposalDestination('router_suspend')).toEqual({
       label: 'Subscribers',
       href: '/subscribers',
     });

@@ -60,6 +60,7 @@ import { TaxModule } from '../tax/tax.module';
     IspInvoicesService,
     IspBillingCycleJob,
     EquipmentService,
+    RoutersService,
   ],
 })
 export class IspModule {}

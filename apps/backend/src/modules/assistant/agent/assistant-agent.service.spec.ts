@@ -46,8 +46,13 @@ function writeTool(
 function build(options: {
   tools: ToolDefinition[];
   completions: AgentCompletion[];
+  businessType?: string;
 }) {
-  const context = { build: jest.fn(async () => CTX) };
+  const ctx = {
+    ...CTX,
+    businessType: options.businessType ?? CTX.businessType,
+  } as ToolContext;
+  const context = { build: jest.fn(async () => ctx) };
   const registry = {
     listFor: jest.fn(() => options.tools),
     toSchemas: jest.fn((list: ToolDefinition[]) =>
@@ -646,5 +651,53 @@ describe('AssistantAgentService', () => {
           m.content.includes('No business record was changed'),
       ),
     ).toBe(true);
+  });
+
+  it('routes each vertical to the tools for its own duties', async () => {
+    const cases: Array<[string, string[]]> = [
+      [
+        'ISP',
+        [
+          'create_subscriber',
+          'record_subscriber_payment',
+          'issue_equipment',
+          'record_sale',
+          'list_routers',
+          'test_router',
+          'router_suspend',
+          'router_reconnect',
+          'get_fleet_revenue',
+        ],
+      ],
+      [
+        'GUEST_HOUSE',
+        ['create_booking', 'check_in_booking', 'add_consumption', 'record_booking_payment'],
+      ],
+      ['SCHOOL', ['record_fee_payment', 'generate_fee_invoices', 'record_supply_issue']],
+      ['WHOLESALER', ['record_wholesale_sale', 'record_bulk_sale', 'record_credit_payment']],
+      ['RESTAURANT', ['create_table_order', 'close_table_order', 'record_recipe_consumption']],
+      ['CHEMIST', ['record_sale', 'receive_stock_batch', 'record_expiry_writeoff']],
+      ['DUKA', ['record_sale', 'record_purchase', 'record_wastage']],
+    ];
+
+    for (const [businessType, expectedTools] of cases) {
+      const { service, provider } = build({
+        businessType,
+        tools: [readTool('get_sales_report', jest.fn(async () => ({})))],
+        completions: [{ content: 'Ready.', toolCalls: [] }],
+      });
+
+      await service.run('org_1', 'user_1', false, 'hello');
+
+      const system = (
+        (provider.complete as jest.Mock).mock.calls[0][0] as Array<{
+          role: string;
+          content: string | null;
+        }>
+      ).find((message) => message.role === 'system');
+      for (const toolName of expectedTools) {
+        expect(system?.content).toContain(toolName);
+      }
+    }
   });
 });

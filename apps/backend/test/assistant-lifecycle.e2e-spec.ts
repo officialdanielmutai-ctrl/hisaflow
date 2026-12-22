@@ -400,6 +400,53 @@ describe('Assistant governed write path (e2e, real Postgres)', () => {
     expect(Number(ledger.quantityChange)).toBe(-3);
   });
 
+  it('lets an ISP record a one-off stock sale and report fleet revenue', async () => {
+    const { org, owner, item } = await seedOrg('IspStockSale', 'ISP');
+
+    const proposed = await request(app, '/assistant/proposals', {
+      method: 'POST',
+      orgId: org.id,
+      userId: owner.id,
+      body: { tool: 'record_sale', args: { itemId: item.id, quantity: 3 } },
+    });
+    expect(proposed.status).toBe(201);
+    expect(proposed.body.proposal.tool).toBe('record_sale');
+    const proposalId = proposed.body.proposal.id as string;
+
+    const approved = await request(app, `/assistant/proposals/${proposalId}/approve`, {
+      method: 'POST',
+      orgId: org.id,
+      userId: owner.id,
+    });
+    expect(approved.status).toBe(201);
+    expect(approved.body.proposal.status).toBe('EXECUTED');
+
+    expect(
+      (
+        await prisma.db.inventoryItem.findUniqueOrThrow({ where: { id: item.id } })
+      ).quantity.toString(),
+    ).toBe('7');
+    const ledger = await prisma.db.inventoryTransaction.findFirstOrThrow({
+      where: { organizationId: org.id, itemId: item.id, type: 'SALE' },
+    });
+    expect(Number(ledger.quantityChange)).toBe(-3);
+
+    // The ISP revenue read is the same dashboard summary the Home screen uses.
+    const revenue = await request(app, '/assistant/tools/get_fleet_revenue/run', {
+      method: 'POST',
+      orgId: org.id,
+      userId: owner.id,
+      body: { args: {} },
+    });
+    expect(revenue.status).toBe(201);
+    expect(revenue.body.result).toEqual(
+      expect.objectContaining({
+        monthlyRevenue: expect.any(Number),
+        subscribers: expect.objectContaining({ total: 0, activeRate: 0 }),
+      }),
+    );
+  });
+
   it('refuses to execute approved arguments that changed after approval', async () => {
     const { org, owner, item } = await seedOrg('Immutable', 'DUKA');
 

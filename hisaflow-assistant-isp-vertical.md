@@ -1,7 +1,7 @@
 # HisaFlow — Assistant Redesign: ISP Vertical Implementation Note
 
 **Directive:** `hisaflow-quality-and-assistant-overhaul.md`, Section 3.9 Phase E / Prompt D2-E (“remaining verticals”).
-**Status:** ISP P0 tool set ported and tested. Live shadow run + screenshots pending a seeded environment.
+**Status:** ISP P0 + P1 tool set ported and tested (router tools, fleet revenue and one-off stock sales added 2026-12-23). Live shadow run + screenshots pending a seeded environment.
 **Date:** 2026-10-12.
 **Depends on:** Phase B/D/E foundation (`hisaflow-assistant-phase-b.md`, `hisaflow-assistant-phase-d.md`, `hisaflow-assistant-phase-e.md`).
 **Predecessor vertical:** DUKA (`hisaflow-assistant-phase-b.md` §6). Backlog source: `hisaflow-assistant-phase-a.md` §4.3 (ISP).
@@ -14,7 +14,7 @@ All paths are relative to `apps/backend/src/modules/assistant/` unless stated.
 
 | Piece | File | Notes |
 |---|---|---|
-| ISP tool set | `tools/isp-assistant-tools.service.ts` | 19 tools, all `verticals: ['ISP']`; writes only build proposals |
+| ISP tool set | `tools/isp-assistant-tools.service.ts` | 24 tools, all `verticals: ['ISP']`; writes only build proposals |
 | Shared arg coercion | `tools/tool-args.ts` | Extracted from the DUKA tool set so both verticals validate identically (`asRecord`, `asString`, `asPositiveNumber`, `asEnum`, …) |
 | Provider token | `tool.types.ts` | `AssistantToolProvider` + `ASSISTANT_TOOL_PROVIDERS` |
 | Registry aggregation | `registry/tool-registry.service.ts` | Aggregates every registered provider; adding a vertical is “add a provider”, never an edit to the registry |
@@ -32,6 +32,8 @@ All paths are relative to `apps/backend/src/modules/assistant/` unless stated.
 | `list_work_orders` | `GET /work-orders` | resolve a work order ID before start/complete |
 | `list_overdue_subscribers` | subscribers + invoices | unpaid invoice past due, with balance |
 | `list_open_tickets` | `GET /tickets?status=OPEN` | resolve a ticket ID before resolving |
+| `list_routers` | `RoutersService.findAll` | list MikroTik routers (status/last test/subscriber count; never credentials); resolves the router ID for `test_router` |
+| `get_fleet_revenue` | ISP dashboard helper (`isp/isp-dashboard.ts`) | current-month collected subscriber payments + prior-month comparison, 7-day revenue series, subscriber counts/active rate, open tickets, scheduled work orders |
 
 **Writes (proposal-only; commit calls the same domain service the manual UI calls):**
 
@@ -48,10 +50,22 @@ All paths are relative to `apps/backend/src/modules/assistant/` unless stated.
 | `start_work_order` / `complete_work_order` | `WorkOrdersService.transition` | low | OWNER, MANAGER, STAFF |
 | `create_ticket` | `TicketsService.create` | low | OWNER, MANAGER, STAFF |
 | `resolve_ticket` | `TicketsService.transition` | low | OWNER, MANAGER, STAFF |
+| `test_router` | `RoutersService.testConnection` | low | OWNER, MANAGER, STAFF |
+| `router_suspend` | `SubscribersService.routerSuspend` → `RouterActionService.suspend` | high | OWNER, MANAGER |
+| `router_reconnect` | `SubscribersService.routerReconnect` → `RouterActionService.reconnect` | medium | OWNER, MANAGER |
+
+**One-off ISP stock sales (2026-12-23):** the shared `record_sale` tool
+(`AssistantToolsService`) is now widened to `ISP` as well. A counter sale of
+hardware or supplies (e.g. grounding wire) resolves the item, checks stock and
+commits an inventory `SALE` through `TransactionsService.create` after approval.
+Installing equipment to a named subscriber still goes through `issue_equipment`
+(linked to the subscriber and optionally charged to their invoice).
 
 The vertical-agnostic foundation tools (`search_inventory`, `get_low_stock`, `create_note`, `send_email`, `send_sms`, `log_unsupported_intent`) remain available to ISP; `search_inventory` is what resolves equipment item IDs for `issue_equipment`. The DUKA stock tools stay retail-only.
 
-> **Post-phase update 2026-10-14 (Q-017):** the shared inventory tools (`create_inventory_item`, `update_inventory_item`, `record_purchase`, `record_wastage`) were widened to **every** vertical, so ISP can create/restock equipment stock directly. `record_sale` stays gated. See `hisaflow-assistant-vertical-enablement.md`.
+> **Post-phase update 2026-10-14 (Q-017):** the shared inventory tools (`create_inventory_item`, `update_inventory_item`, `record_purchase`, `record_wastage`) were widened to **every** vertical, so ISP can create/restock equipment stock directly. See `hisaflow-assistant-vertical-enablement.md`.
+>
+> **Update 2026-12-23:** `record_sale` is widened to **ISP** for one-off hardware/supply sales. `record_wholesale_sale`, `add_consumption` and `record_supply_issue` remain the domain-specific sale paths for the wholesaler, guest house and school.
 
 ## 2. The single governed write path is unchanged
 
@@ -92,8 +106,9 @@ High-risk churn uses the Phase D two-tap confirm automatically; financial and st
 
 ## 6. Remaining / deferred
 
-- **P1 ISP tools:** `test_router` / `router_suspend` (`POST /routers/:id/test`, `POST /subscribers/:id/router-suspend`) and `record_fleet_revenue` (ISP dashboard read).
+- **P1 ISP tools (done 2026-12-23):** `list_routers`, `test_router`, `router_suspend`, `router_reconnect` and `get_fleet_revenue` (the backlog's `record_fleet_revenue` dashboard read). `router_suspend`/`router_reconnect` require a subscriber already linked to a router, reuse `RouterActionService` (audit + retries), and a failed router result is thrown so the proposal ends `FAILED` rather than falsely "applied". One-off stock sales use the shared `record_sale`; the ISP top-line revenue definition is unchanged (collected subscriber invoice payments from the metrics dictionary) and one-off stock sales show in `get_sales_report`'s `stockRevenue`/`topItems`.
 - **P2:** `send_suspension_notice` (per-customer consent, high-risk).
+- **Not added:** a `link_router` tool (linking a router/account reference stays on the subscriber screen; the router actions refuse with a clear message until it is set).
 - **Live shadow run** on the ISP characterization set with `assistant.shadow` (default off) — needs the seeded environment and the configured `hisaflow-assistant` gateway group.
 - Live e2e + 7-viewport screenshots and streaming replies (carried over from Phases B–D).
 - **Per-customer consent store** (Phase E §1 limitation) — ISP SMS/email recipients who are not Clerk users are treated as transactional until it exists.

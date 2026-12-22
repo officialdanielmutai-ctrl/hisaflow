@@ -32,7 +32,7 @@ interface Harness {
   db: {
     booking: { findFirst: MockFn; findMany: MockFn };
     room: { findFirst: MockFn; findMany: MockFn };
-    guest: { findFirst: MockFn; findMany: MockFn };
+    guest: { findFirst: MockFn; findMany: MockFn; count: MockFn };
     inventoryItem: { findFirst: MockFn };
     invoice: { findUnique: MockFn };
   };
@@ -65,6 +65,7 @@ function build(): Harness {
     guest: {
       findFirst: jest.fn(async () => null as unknown),
       findMany: jest.fn(async () => [] as unknown[]),
+      count: jest.fn(async () => 0),
     },
     inventoryItem: { findFirst: jest.fn(async () => null as unknown) },
     invoice: { findUnique: jest.fn(async () => null as unknown) },
@@ -114,7 +115,7 @@ describe('GuestHouseAssistantToolsService vertical gating', () => {
   it('gates every guest-house tool to the GUEST_HOUSE vertical', () => {
     const { service } = build();
     const tools = service.all();
-    expect(tools).toHaveLength(18);
+    expect(tools).toHaveLength(19);
     for (const tool of tools) {
       expect(tool.verticals).toEqual(['GUEST_HOUSE']);
     }
@@ -672,5 +673,49 @@ describe('GuestHouseAssistantToolsService.report_room_issue', () => {
       expect.objectContaining({ description: 'Shower is leaking', cost: 2500 }),
       { id: 'user_1' },
     );
+  });
+});
+
+describe('GuestHouseAssistantToolsService.list_guests', () => {
+  it('returns the total guest count and a scoped guest list', async () => {
+    const h = build();
+    h.db.guest.count.mockResolvedValue(12);
+    h.db.guest.findMany.mockResolvedValue([
+      {
+        id: 'g1',
+        name: 'John Doe',
+        phone: '0712',
+        email: null,
+        createdAt: new Date('2026-12-01T00:00:00.000Z'),
+        _count: { bookings: 2 },
+      },
+    ]);
+
+    const result = (await h.byName('list_guests').execute?.(
+      { limit: 5 },
+      CTX,
+    )) as { totalGuests: number; guests: Array<Record<string, unknown>> };
+
+    expect(h.db.guest.count).toHaveBeenCalledWith({
+      where: { organizationId: 'org_1' },
+    });
+    expect(h.db.guest.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { organizationId: 'org_1' },
+        orderBy: { createdAt: 'desc' },
+        take: 5,
+      }),
+    );
+    expect(result.totalGuests).toBe(12);
+    expect(result.guests).toEqual([
+      {
+        id: 'g1',
+        name: 'John Doe',
+        phone: '0712',
+        email: null,
+        createdAt: new Date('2026-12-01T00:00:00.000Z'),
+        bookings: 2,
+      },
+    ]);
   });
 });

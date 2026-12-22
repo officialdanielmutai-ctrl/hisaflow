@@ -130,10 +130,17 @@ export class FinanceService {
     dateMode: 'rolling30' | 'calendar' = 'rolling30',
   ): Promise<BusinessOverview> {
     const { start, end } = this.getDateRange(dateMode);
-    const periodDays = Math.max(
-      1,
-      Math.round((end.getTime() - start.getTime()) / (24 * 60 * 60 * 1000)),
-    );
+    // rolling30 is 30 EAT calendar days (29 whole previous days + the partial
+    // current day). Rounding the elapsed milliseconds under-counts it before
+    // midday EAT, so state the calendar-day count directly; calendar mode ends
+    // at the last millisecond of the month and rounds to the month's days.
+    const periodDays =
+      dateMode === 'rolling30'
+        ? 30
+        : Math.max(
+            1,
+            Math.round((end.getTime() - start.getTime()) / (24 * 60 * 60 * 1000)),
+          );
 
     const [items, breakdown] = await Promise.all([
       this.prisma.db.inventoryItem.findMany({
