@@ -362,6 +362,44 @@ describe('Assistant governed write path (e2e, real Postgres)', () => {
     expect(dashboard.body.selectedPeriod.salesTotal).toBe(360);
   });
 
+  it('applies a chemist assistant sale when the item stock has no batch rows', async () => {
+    const { org, owner, item } = await seedOrg('ChemistUntracked', 'CHEMIST');
+    expect(
+      await prisma.db.stockBatch.count({ where: { organizationId: org.id } }),
+    ).toBe(0);
+
+    const proposed = await request(app, '/assistant/proposals', {
+      method: 'POST',
+      orgId: org.id,
+      userId: owner.id,
+      body: { tool: 'record_sale', args: { itemId: item.id, quantity: 3 } },
+    });
+    expect(proposed.status).toBe(201);
+    const proposalId = proposed.body.proposal.id as string;
+
+    const approved = await request(app, `/assistant/proposals/${proposalId}/approve`, {
+      method: 'POST',
+      orgId: org.id,
+      userId: owner.id,
+    });
+    expect(approved.status).toBe(201);
+    expect(approved.body.proposal.status).toBe('EXECUTED');
+    expect(approved.body.proposal.execution).toMatchObject({
+      status: 'EXECUTED',
+      idempotent: false,
+    });
+
+    expect(
+      (
+        await prisma.db.inventoryItem.findUniqueOrThrow({ where: { id: item.id } })
+      ).quantity.toString(),
+    ).toBe('7');
+    const ledger = await prisma.db.inventoryTransaction.findFirstOrThrow({
+      where: { organizationId: org.id, itemId: item.id, type: 'SALE' },
+    });
+    expect(Number(ledger.quantityChange)).toBe(-3);
+  });
+
   it('refuses to execute approved arguments that changed after approval', async () => {
     const { org, owner, item } = await seedOrg('Immutable', 'DUKA');
 

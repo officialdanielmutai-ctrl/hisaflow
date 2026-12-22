@@ -220,17 +220,33 @@ describe('TransactionsService — stock math and ledger', () => {
     expect(Number(inventoryItemUpdate.mock.calls[0][0].data.quantity)).toBe(5);
   });
 
-  it('rejects a chemist deduction that exceeds total batch stock', async () => {
-    const { service } = build({
+  it('uses untracked item stock for the remainder when chemist batches cover only part of a sale', async () => {
+    const { service, stockBatchUpdate, inventoryItemUpdate } = build({
       product: product({ organization: { businessType: 'CHEMIST' } }),
       batches: [
         { id: 'batch_1', quantity: decimal(2), batchNumber: 'B1', expiryDate: new Date('2026-01-01') },
       ],
     });
 
-    await expect(
-      service.create(dto({ type: TransactionTypeDto.SALE, quantity: 5 }), ORG),
-    ).rejects.toThrow('Insufficient stock across all batches');
+    const result = await service.create(dto({ type: TransactionTypeDto.SALE, quantity: 5 }), ORG);
+
+    expect(result).toEqual({ success: true, newQuantity: 5 });
+    expect(stockBatchUpdate).toHaveBeenCalledTimes(1);
+    expect(Number(stockBatchUpdate.mock.calls[0][0].data.quantity)).toBe(0);
+    expect(Number(inventoryItemUpdate.mock.calls[0][0].data.quantity)).toBe(5);
+  });
+
+  it('lets a chemist sale use item stock that has no batch rows at all', async () => {
+    const { service, stockBatchUpdate, inventoryItemUpdate } = build({
+      product: product({ organization: { businessType: 'CHEMIST' } }),
+      batches: [],
+    });
+
+    const result = await service.create(dto({ type: TransactionTypeDto.SALE, quantity: 3 }), ORG);
+
+    expect(result).toEqual({ success: true, newQuantity: 7 });
+    expect(stockBatchUpdate).not.toHaveBeenCalled();
+    expect(Number(inventoryItemUpdate.mock.calls[0][0].data.quantity)).toBe(7);
   });
 });
 

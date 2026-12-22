@@ -13,6 +13,36 @@ Update this file after every meaningful implementation change.
 
 ## Completed
 
+- **2026-12-22 — Chemist assistant sales now surface an approval and apply
+  (branch `fix/chemist-assistant-sale-proposal`, rollback tag
+  `pre-chemist-assistant-sale-fix-backup` at `fa6ac76`).** Full record:
+  `docs/chemist-assistant-sale-progress-tracker.md`.
+  - **Root cause A (confirmed):** the agent's fake-success guard only detected
+    fake *proposal* wording ("proposed to", "ready for your review" …). For
+    Chemist turns the model replied "**Sale recorded** … The sale has been
+    successfully recorded." without calling `record_sale`; no proposal row was
+    created, so no approval card appeared and nothing was written. Earlier
+    fake replies in conversation memory reinforced the pattern.
+  - **Root cause B (secondary blocker):** Chemist stock with no
+    `stock_batches` rows could never be sold (`Insufficient stock across all
+    batches`), so even a correct proposal would have failed at Approve. The
+    reporting org had item quantities but zero batches.
+  - **Fix:** added `claimsWriteCompleted()` + retry/nudge + honest fallback in
+    `AssistantAgentService` (covers "Sale recorded", "successfully recorded",
+    "I've recorded", Swahili variants; leaves read answers such as "no sales
+    recorded today" alone), replaced completion claims with the review prompt
+    when a proposal exists (no duplicate tool call), neutralised historical
+    fake claims in the replayed history, and strengthened the system prompt
+    (chat text never records anything; only the in-app Approve control does).
+    `TransactionsService.create` now deducts Chemist batches FIFO best-effort
+    and lets any remainder come from untracked item quantity while the
+    item-level negative-stock gate remains authoritative.
+  - **Tests:** agent spec +5, transactions spec updated to two fallback cases
+    (partial-batch and no-batch), plus a Chemist e2e (propose → approve →
+    EXECUTED, stock 10 → 7, SALE ledger row). Verified: all typechecks,
+    `format:check`, `pnpm lint`, theme 14/14 + CSS unchanged, frontend 546/546,
+    admin 12/12, backend e2e 40/40, `pnpm build` 5/5, backend unit 1054/1055
+    (only the pre-existing gateway allowlist failure remains — see tracker §5).
 - **2026-12-21 — Assistant-approved sales now reflect on Sales and Home
   (branch `fix/assistant-sales-sync`, rollback tag
   `pre-assistant-sales-sync-fix-backup` at `1a5b5c5`).** Full record:

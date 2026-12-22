@@ -49,8 +49,20 @@ export class AssistantAgentService {
     const messages: AgentMessage[] = [
       { role: 'system', content: this.systemPrompt(ctx, inputMode) },
       // Recent turns from the thread's memory, so "no, make it 30" can update
-      // the previous request instead of starting a new one.
-      ...history,
+      // the previous request instead of starting a new one. Earlier replies
+      // that claimed a write was completed were never backed by a proposal;
+      // leaving them verbatim teaches the model to repeat the claim, so
+      // neutralise them before they reach the prompt.
+      ...history.map((entry) =>
+        entry.role === 'assistant' &&
+        this.claimsWriteCompleted(entry.content)
+          ? {
+              ...entry,
+              content:
+                'No business record was changed: a write only becomes a proposal and needs the user’s approval.',
+            }
+          : entry,
+      ),
       { role: 'user', content: message },
     ];
 
@@ -88,26 +100,35 @@ export class AssistantAgentService {
           availableToolNames,
           proposed.length,
         );
-        if (leaked && !leakedToolRetryUsed) {
+        const claimedDone = this.claimsWriteCompleted(completion.content);
+        const unbackedDone = claimedDone && proposed.length === 0;
+        if ((leaked || unbackedDone) && !leakedToolRetryUsed) {
           leakedToolRetryUsed = true;
           this.logger.warn(
-            'Model emitted a text-based tool call or unbacked proposal claim; nudging to invoke real tool.',
+            'Model emitted a text-based tool call or an unbacked write/review claim; nudging to invoke the real tool.',
           );
           messages.push(
             { role: 'assistant', content: completion.content, toolCalls: [] },
             {
               role: 'user',
               content:
-                'Do not write function/tool syntax or claim a proposal was created in plain text. Invoke the actual tool function now via tool calling.',
+                'Do not write function/tool syntax and do not say a write was recorded, saved, completed or is ready for approval unless you actually called the tool. No business record has been changed yet. Invoke the actual write tool now via tool calling (for a reported sale, call record_sale with the item name and quantity); it only creates a proposal that the user must approve in the app.',
             },
           );
           continue;
         }
-        if (leaked) {
+        if (leaked || unbackedDone) {
           finalContent =
             proposed.length > 0
-              ? `I've prepared ${proposed.length} proposal${proposed.length > 1 ? 's' : ''} for your review.`
-              : "I couldn't prepare that action properly. Please rephrase your request and try again.";
+              ? `I've prepared ${proposed.length} proposal${proposed.length > 1 ? 's' : ''} for your review. Nothing is applied until you approve.`
+              : "I couldn't prepare that action properly, so nothing was saved. Please rephrase your request and try again.";
+          break;
+        }
+        if (claimedDone) {
+          // Proposals already exist for this turn: nudging again could create
+          // duplicates. Replace the misleading "done" text with the honest
+          // review prompt instead.
+          finalContent = `I've prepared ${proposed.length} proposal${proposed.length > 1 ? 's' : ''} for your review. Nothing is applied until you approve.`;
           break;
         }
         finalContent = completion.content;
@@ -215,6 +236,42 @@ export class AssistantAgentService {
     return false;
   }
 
+  /**
+   * A write is only ever a proposal until the user approves it, so before
+   * approval no sale, note or other record can be "recorded", "saved" or
+   * "done". A reply claiming otherwise is unbacked (typically the model saying
+   * "Sale recorded" without ever calling record_sale). Detect those claims so
+   * the loop can retry the tool call instead of showing the false confirmation.
+   *
+   * Only completion claims are matched — plain read answers such as "no sales
+   * recorded today" or "sales recorded this week total …" must pass through.
+   */
+  private claimsWriteCompleted(content: string | null): boolean {
+    if (!content) return false;
+    const text = content.replace(/[*_`#]+/g, ' ').replace(/\s+/g, ' ').trim();
+    const done =
+      '(?:recorded|saved|logged|processed|completed|done|created|updated|added|deleted|submitted|sent|posted|entered)';
+    const auxiliary =
+      '(?:(?:has|have)\\s+(?:now\\s+)?been|was|were|is|are)\\s+(?:now\\s+)?(?:successfully\\s+)?';
+    return [
+      // "The sale has been successfully recorded", "The sale of X has been recorded."
+      new RegExp(
+        `\\bsale\\b[^.!?]{0,100}?\\b${auxiliary}${done}\\b`,
+        'i',
+      ),
+      // "Sale recorded", "Sale of X recorded", "Sale saved" — but never "no sale recorded".
+      /(?<!\bno\s)(?<!\bnot\s)(?<!\bnever\s)(?<!\bany\s)(?<!\bzero\s)(?<!\bwithout\s)\bsale\s+(?:of\s+[^.!?]{1,80}?\s+)?(?:recorded|saved|logged|processed|completed|complete|done|finalized|finalised)\b/i,
+      /\bsuccessfully\s+(?:recorded|saved|logged|processed|completed|created|updated|added|deleted|submitted|sent)\b/i,
+      /\b(?:recorded|saved|logged|processed|completed|created|updated|added|deleted|submitted|sent)\s+successfully\b/i,
+      /\bi(?:'ve| have| just|'ve just)\s+(?:successfully\s+)?(?:recorded|saved|logged|processed|completed|created|updated|added|deleted|submitted|sent)\b/i,
+      /\b(?:has|have)\s+been\s+(?:now\s+)?(?:successfully\s+)?(?:recorded|saved|logged|processed|completed|created|updated|added|deleted|submitted|sent)\b/i,
+      /^\s*(?:done|all done|all set|completed|successfully completed)[!.]?\s*$/i,
+      // Swahili / mixed replies: "mauzo yamerekodiwa", "nimerekodi …".
+      /\b(?:mauzo|sale)\b[^.!?]{0,40}\b(?:yamerekodiwa|imerekodiwa|imeandikwa|imehifadhiwa|imekamilika)\b/i,
+      /\b(?:nimerekodi|nimeandika|nimehifadhi|imefanikiwa)\b/i,
+    ].some((pattern) => pattern.test(text));
+  }
+
   private systemPrompt(
     ctx: ToolContext,
     inputMode: 'text' | 'voice' = 'text',
@@ -229,6 +286,7 @@ export class AssistantAgentService {
         : []),
       'Always focus on and process ONLY the latest user message. Never repeat, re-answer, or return the result of an earlier request unless the user explicitly asks about it, and always invoke fresh tools for the current request.',
       'Never write tool or function calls (such as record_sale(...)) as text in your reply, and never claim a proposal is ready for review unless you actually called the tool and received status "proposed" in this turn.',
+      'Never claim a sale or any other write was "recorded", "saved", "logged", "completed" or "done" before the user approves it. Replying in chat never records anything: a sale is only recorded after you call record_sale (which creates a proposal) AND the user taps Approve on the proposal card.',
       // Grounding: the assistant has no built-in knowledge of this business.
       'You have NO built-in knowledge of this business. Never invent, guess or "example" products, quantities, prices, customers, guests, bookings, invoices, subscribers, tickets, work orders or any other record.',
       'Before you state any fact about the business, call the matching read tool and use ONLY the data it returns. If a read tool returns an empty list, say plainly that there is nothing to show (for example, "You have no inventory items yet") and do not fill the gap with invented items.',
@@ -245,7 +303,8 @@ export class AssistantAgentService {
       // for weaker/faster models that otherwise answer from memory.
       'Examples: the user says "what is in my stock?" — call list_inventory, then list only the items it returned, or say plainly that there is nothing.',
       'The user says "draft a note reminding me to call the plumber" — call create_note with title "Call the plumber" and the message as content, then tell them the note is ready for review. Do not paste the note as plain text.',
-      'To report or record a sale, call record_sale with itemName (include any size or packaging unit mentioned, e.g. "Fresh milk 1L" or "tins of milk") and the quantity. When the user replies to a disambiguation question with a size or qualifier (like "1l"), combine it with the product from the previous turn (e.g. "Fresh milk 1L") and call record_sale immediately. Never call log_unsupported_intent just because an item name was ambiguous. Only call search_inventory first if the user is browsing or asking what is in stock rather than telling you what was sold. Never say a sale is done before approval.',
+      'To report or record a sale, call record_sale with itemName (include any size or packaging unit mentioned, e.g. "Fresh milk 1L" or "tins of milk") and the quantity. When the user replies to a disambiguation question with a size or qualifier (like "1l"), combine it with the product from the previous turn (e.g. "Fresh milk 1L") and call record_sale immediately. Never call log_unsupported_intent just because an item name was ambiguous. Only call search_inventory first if the user is browsing or asking what is in stock rather than telling you what was sold. Calling record_sale only prepares a proposal — never reply "Sale recorded", "successfully recorded" or "done" unless you actually called record_sale in this turn, and never say a sale is recorded before the user taps Approve.',
+      'A chat message such as "Apply sale" or "confirm" is not an approval. Only the user tapping the approval control on a proposal card applies it; never claim that you applied or recorded a sale from a chat instruction.',
       'For a general inventory question, use the product name returned by list_inventory/search_inventory, not the variant label "Default". Keep the variant unit and quantity attached to the product that owns that variant.',
       'The user says "add a new item, 20 bags of unga" — call create_inventory_item with name, unit and quantity; to add stock to an existing item call record_purchase. Present the proposal; never say it is done before approval.',
       'When creating a product sold in multiple sizes/forms, use create_inventory_item with one distinct variants entry per size/form and its own unit, quantity, reorder level and prices. For an existing product, use add_inventory_variant only when the user explicitly asks to add a size/form. Never create a variant just to make a requested sale fit; if the requested unit/size is not in stock, explain the available variants and ask what the user wants.',

@@ -469,4 +469,182 @@ describe('AssistantAgentService', () => {
     expect(result.proposals).toHaveLength(0);
     expect(result.reply).not.toContain('record_sale(');
   });
+
+  it('retries when the model says "Sale recorded" without calling record_sale', async () => {
+    const buildProposal = jest.fn(() => ({
+      args: { itemName: 'Panadol', quantity: 100 },
+      summary: 'Sell 100 pcs of Panadol',
+    }));
+    const { service, provider } = build({
+      tools: [writeTool('record_sale', buildProposal)],
+      completions: [
+        {
+          content:
+            '**Sale recorded** - **Item:** Panadol - **Quantity sold:** 100 pcs. The sale has been successfully recorded.',
+          toolCalls: [],
+        },
+        {
+          content: null,
+          toolCalls: [
+            {
+              id: 'call_sale_1',
+              name: 'record_sale',
+              args: { itemName: 'Panadol', quantity: 100 },
+            },
+          ],
+        },
+        {
+          content: "I've prepared the sale proposal for your approval.",
+          toolCalls: [],
+        },
+      ],
+    });
+
+    const result = await service.run(
+      'org_1',
+      'user_1',
+      false,
+      'We have sold 100 pcs of Panadol',
+    );
+
+    expect(provider.complete).toHaveBeenCalledTimes(3);
+    expect(result.proposals).toHaveLength(1);
+    expect(result.proposals[0].tool).toBe('record_sale');
+    expect(result.reply).not.toMatch(/sale recorded/i);
+    // The nudge must tell the model to call the write tool, not just reword.
+    const nudge = (
+      provider.complete.mock.calls[1] as unknown as Array<
+        Array<{ role: string; content: string | null }>
+      >
+    )[0];
+    expect(
+      nudge.some(
+        (m) =>
+          m.role === 'user' &&
+          typeof m.content === 'string' &&
+          m.content.includes('record_sale'),
+      ),
+    ).toBe(true);
+  });
+
+  it('never shows an unbacked "Sale recorded" reply when the retry still skips the tool', async () => {
+    const fake =
+      '**Sale recorded** - **Item:** Panadol. The sale has been successfully recorded.';
+    const { service, provider } = build({
+      tools: [writeTool('record_sale', jest.fn())],
+      completions: [
+        { content: fake, toolCalls: [] },
+        { content: fake, toolCalls: [] },
+      ],
+    });
+
+    const result = await service.run(
+      'org_1',
+      'user_1',
+      false,
+      'We have sold 100 pcs of Panadol',
+    );
+
+    expect(provider.complete).toHaveBeenCalledTimes(2);
+    expect(result.proposals).toHaveLength(0);
+    expect(result.reply).not.toMatch(/sale recorded|successfully recorded/i);
+    expect(result.reply).toContain("couldn't prepare");
+  });
+
+  it('replaces a completion claim with the review prompt when a proposal already exists', async () => {
+    const buildProposal = jest.fn(() => ({
+      args: { itemName: 'Panadol', quantity: 100 },
+      summary: 'Sell 100 pcs of Panadol',
+    }));
+    const { service, provider } = build({
+      tools: [writeTool('record_sale', buildProposal)],
+      completions: [
+        {
+          content: null,
+          toolCalls: [
+            {
+              id: 'call_sale_1',
+              name: 'record_sale',
+              args: { itemName: 'Panadol', quantity: 100 },
+            },
+          ],
+        },
+        {
+          content: '**Sale recorded** - The sale has been successfully recorded.',
+          toolCalls: [],
+        },
+      ],
+    });
+
+    const result = await service.run(
+      'org_1',
+      'user_1',
+      false,
+      'We have sold 100 pcs of Panadol',
+    );
+
+    // No second tool call (and therefore no duplicate proposal) is triggered.
+    expect(provider.complete).toHaveBeenCalledTimes(2);
+    expect(result.proposals).toHaveLength(1);
+    expect(result.reply).toContain('prepared 1 proposal');
+    expect(result.reply).toContain('Nothing is applied until you approve');
+    expect(result.reply).not.toMatch(/sale recorded/i);
+  });
+
+  it('does not flag ordinary read answers that mention recorded sales', async () => {
+    const answer = 'There have been no sales recorded today.';
+    const { service, provider } = build({
+      tools: [
+        readTool('get_sales_report', jest.fn(async () => ({ total: 0 }))),
+        writeTool('record_sale', jest.fn()),
+      ],
+      completions: [{ content: answer, toolCalls: [] }],
+    });
+
+    const result = await service.run('org_1', 'user_1', false, 'How were sales today?');
+
+    expect(provider.complete).toHaveBeenCalledTimes(1);
+    expect(result.reply).toBe(answer);
+  });
+
+  it('neutralises earlier fake completion claims before sending history to the model', async () => {
+    const { service, provider } = build({
+      tools: [writeTool('record_sale', jest.fn())],
+      completions: [{ content: 'How many did you sell?', toolCalls: [] }],
+    });
+
+    await service.run(
+      'org_1',
+      'user_1',
+      false,
+      'We sold 100 pcs of Panadol',
+      [
+        { role: 'user', content: 'We sold 100 pcs of Panadol' },
+        {
+          role: 'assistant',
+          content: '**Sale recorded** - The sale has been successfully recorded.',
+          toolCalls: [],
+        },
+      ],
+    );
+
+    const messages = (
+      provider.complete.mock.calls[0] as unknown as Array<
+        Array<{ role: string; content: string | null }>
+      >
+    )[0];
+    const assistantHistory = messages.filter((m) => m.role === 'assistant');
+    expect(
+      assistantHistory.some(
+        (m) => typeof m.content === 'string' && /sale recorded/i.test(m.content),
+      ),
+    ).toBe(false);
+    expect(
+      assistantHistory.some(
+        (m) =>
+          typeof m.content === 'string' &&
+          m.content.includes('No business record was changed'),
+      ),
+    ).toBe(true);
+  });
 });

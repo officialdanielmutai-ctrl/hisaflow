@@ -201,12 +201,17 @@ export class TransactionsService {
       return { success: true, newQuantity: currentQty, isComposite: true };
     }
 
-    // Handle Chemist batch deduction
+    // Handle Chemist batch deduction. Batch rows are lot metadata for FIFO
+    // expiry tracking; `InventoryItem.quantity` stays the authoritative stock
+    // level (checked above). Stock that was never attached to a batch (opening
+    // stock, stock received through the generic purchase path) must not block
+    // a sale the item ledger says is possible: deduct the batches that exist
+    // FIFO and let the remainder come from the untracked item quantity.
     const isChemist = product.organization.businessType === 'CHEMIST';
     const batchTxs: any[] = [];
     if (isChemist && isDeduction) {
       const batches = await this.prisma.db.stockBatch.findMany({
-        where: { inventoryItemId: dto.itemId, quantity: { gt: 0 } },
+        where: { organizationId, inventoryItemId: dto.itemId, quantity: { gt: 0 } },
         orderBy: { expiryDate: 'asc' },
       });
 
@@ -229,14 +234,14 @@ export class TransactionsService {
         remainingToDeduct -= deductFromBatch;
       }
 
-      if (remainingToDeduct > 0) {
-        throw new BadRequestException(`Insufficient stock across all batches. Need ${remainingToDeduct} more.`);
-      }
-
-      if (dto.note) {
-         dto.note = `${dto.note} (Deducted: ${batchDeductions.join(', ')})`;
-      } else {
-         dto.note = `Deducted: ${batchDeductions.join(', ')}`;
+      if (batchDeductions.length > 0) {
+        const untracked = Math.max(0, remainingToDeduct);
+        const detail = `${batchDeductions.join(', ')}${
+          untracked > 0 ? `; ${untracked} ${product.unit} from untracked stock` : ''
+        }`;
+        dto.note = dto.note
+          ? `${dto.note} (Deducted: ${detail})`
+          : `Deducted: ${detail}`;
       }
     }
 

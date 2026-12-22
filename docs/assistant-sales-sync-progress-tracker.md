@@ -191,6 +191,11 @@ is code-only.
    `stock_batches`, so every sale for those items fails (also manual). Error
    evidence: repeated `Insufficient stock across all batches` from the CHEMIST
    org. Needs a batch-sync/auto-batch decision.
+   **Update 2026-12-22:** addressed in
+   `docs/chemist-assistant-sale-progress-tracker.md` — Chemist batch deduction
+   is now best-effort and the remainder comes from untracked item quantity
+   (the item-level stock gate still rejects genuine overselling). Capturing
+   batch/expiry metadata on generic stock-in paths remains a follow-up.
 3. **Restaurant `/finance` revenue** excludes direct counter sales (home
    dashboard includes them). Needs a product decision on the revenue definition.
 4. **Production schema drift** — missing `tax_registrations.vat_registered` /
