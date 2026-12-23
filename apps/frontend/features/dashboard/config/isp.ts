@@ -28,14 +28,17 @@ export const ISP_KPI_ROWS: StatCardConfig<IspDashboardData>[][] = [
       href: '/finance',
       build: (data) => {
         const revenue = formatKpiNumber(data.monthlyRevenue)
+        // ARPU is a subscription metric: use the invoice-payments slice when
+        // supplied so one-off hardware sales do not inflate it.
+        const subscriptionRevenue = data.subscriptionRevenue ?? data.monthlyRevenue
         const arpu =
           data.subscribers.active > 0
-            ? Math.round(data.monthlyRevenue / data.subscribers.active)
+            ? Math.round(subscriptionRevenue / data.subscribers.active)
             : 0
         const cmp = data.revenueComparison
         const deltaValue = fmtDelta(cmp?.deltaPct)
         return {
-          sublabel: 'Recurring Invoicing',
+          sublabel: 'Payments + stock sales',
           value: `KES ${revenue.display}`,
           fullValue: `KES ${revenue.full}`,
           footnote:

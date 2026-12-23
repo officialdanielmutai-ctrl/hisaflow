@@ -41,6 +41,7 @@ interface Harness {
     ticket: { findFirst: MockFn; findMany: MockFn; count: MockFn };
     router: { findFirst: MockFn };
     payment: { findMany: MockFn };
+    inventoryTransaction: { findMany: MockFn };
   };
   subscribers: {
     create: MockFn;
@@ -85,6 +86,7 @@ function build(): Harness {
     },
     router: { findFirst: jest.fn(async () => null as unknown) },
     payment: { findMany: jest.fn(async () => [] as unknown[]) },
+    inventoryTransaction: { findMany: jest.fn(async () => [] as unknown[]) },
   };
   const subscribers = {
     create: jest.fn(async () => ({ id: 'sub_new' })),
@@ -771,19 +773,33 @@ describe('IspAssistantToolsService get_fleet_revenue', () => {
     h.db.payment.findMany.mockResolvedValue([
       { amount: 2500, recordedAt: new Date() },
     ]);
+    h.db.inventoryTransaction.findMany.mockResolvedValue([
+      {
+        quantityChange: -3,
+        reason: null,
+        metadata: null,
+        createdAt: new Date(),
+        item: { sellingPrice: 250, isComposite: false },
+      },
+    ]);
 
     const result = (await h.byName('get_fleet_revenue').execute?.({}, CTX)) as {
       monthlyRevenue: number;
+      subscriptionRevenue: number;
+      stockSalesRevenue: number;
       subscribers: { total: number; active: number; activeRate: number };
       openTickets: number;
       scheduledWorkOrders: number;
       revenueBasis: string;
     };
 
-    expect(result.monthlyRevenue).toBe(2500);
+    expect(result.monthlyRevenue).toBe(3250);
+    expect(result.subscriptionRevenue).toBe(2500);
+    expect(result.stockSalesRevenue).toBe(750);
     expect(result.subscribers).toMatchObject({ total: 3, active: 2, activeRate: 67 });
     expect(result.openTickets).toBe(1);
     expect(result.scheduledWorkOrders).toBe(2);
     expect(result.revenueBasis).toContain('Collected payments on subscriber invoices');
+    expect(result.revenueBasis).toContain('direct over-the-counter stock sales');
   });
 });

@@ -1,4 +1,9 @@
-import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
+import {
+  BadRequestException,
+  ConflictException,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
 import { PrismaService } from '../../infrastructure/prisma.service';
 import { CreateProductDto } from './dto/create-product.dto';
 import { UpdateProductDto, UpdateVariantDto } from './dto/update-product.dto';
@@ -807,5 +812,60 @@ export class InventoryService {
       where: { id: variantId },
       data: { isActive: false },
     });
+  }
+
+  /**
+   * Permanently removes a product and all of its variants from inventory.
+   *
+   * This is a HARD delete (unlike deleteVariant(), which archives). The stock
+   * ledger is append-only, so a product with recorded stock movement, table
+   * orders or recipe usage must not be erased: those cases are refused with a
+   * clear conflict instead of silently destroying history. A product with no
+   * such records is deleted in one transaction; its packaging, batches, price
+   * tiers and composite recipe lines cascade with its variants.
+   */
+  async deleteProductPermanently(productId: string, organizationId: string) {
+    const product = await this.prisma.db.product.findFirst({
+      where: { id: productId, organizationId },
+      include: { variants: { select: { id: true } } },
+    });
+    if (!product) {
+      throw new NotFoundException('Product not found');
+    }
+
+    const variantIds = product.variants.map((variant) => variant.id);
+    if (variantIds.length > 0) {
+      const [inventoryHistory, tableOrderItems, recipeUses] = await Promise.all([
+        this.prisma.db.inventoryTransaction.count({
+          where: { organizationId, itemId: { in: variantIds } },
+        }),
+        this.prisma.db.tableOrderItem.count({
+          where: { itemId: { in: variantIds } },
+        }),
+        this.prisma.db.recipeIngredient.count({
+          where: { ingredientId: { in: variantIds } },
+        }),
+      ]);
+      if (inventoryHistory + tableOrderItems + recipeUses > 0) {
+        throw new ConflictException(
+          `“${product.name}” has recorded stock history, so it cannot be permanently deleted. Archive the item instead to keep your records intact.`,
+        );
+      }
+    }
+
+    await this.prisma.db.$transaction(async (tx) => {
+      if (variantIds.length > 0) {
+        await tx.inventoryItem.deleteMany({
+          where: { organizationId, id: { in: variantIds } },
+        });
+      }
+      await tx.product.delete({ where: { id: product.id } });
+    });
+
+    return {
+      deleted: true,
+      productId: product.id,
+      removedVariants: variantIds.length,
+    };
   }
 }

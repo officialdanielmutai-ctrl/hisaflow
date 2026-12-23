@@ -143,6 +143,67 @@ describe('FinanceBreakdownService — ISP', () => {
       rows: [{ key: 'Home 10Mbps', label: 'Home 10Mbps', amount: 2000, count: 1 }],
     });
   });
+
+  it('adds direct counter stock sales without double-counting subscriber-linked equipment', async () => {
+    const { service } = build('ISP', {
+      payment: {
+        findMany: jest.fn(async () => [
+          {
+            amount: 2000,
+            recordedAt: new Date('2026-01-12T10:00:00.000Z'),
+            invoice: { plan: { name: 'Home 10Mbps' } },
+          },
+        ]),
+      },
+      inventoryTransaction: {
+        findMany: jest.fn(async () => [
+          {
+            type: 'SALE',
+            subscriberId: null,
+            quantityChange: -3,
+            reason: null,
+            metadata: null,
+            createdAt: new Date('2026-01-15T10:00:00.000Z'),
+            item: { name: 'Grounding wire', costPrice: 80, sellingPrice: 250 },
+          },
+          {
+            type: 'SALE',
+            subscriberId: 'sub_1',
+            quantityChange: -2,
+            reason: 'Equipment issued to subscriber',
+            metadata: null,
+            createdAt: new Date('2026-01-16T10:00:00.000Z'),
+            item: { name: 'Router', costPrice: 100, sellingPrice: 300 },
+          },
+        ]),
+      },
+    });
+
+    const result = await service.getBreakdown(ORG, START, END);
+
+    // 2000 payments + 750 direct counter sale; the subscriber-linked 600
+    // equipment issue is counted only through its invoice payment.
+    expect(result.revenue).toBe(2750);
+    expect(result.cogs).toBe(440);
+    expect(result.grossProfit).toBe(2310);
+    expect(
+      result.netProfitEntries.reduce((sum, entry) => sum + entry.amount, 0),
+    ).toBeCloseTo(result.netProfit, 2);
+    expect(result.dailyTrend.reduce((sum, day) => sum + day.revenue, 0)).toBe(2750);
+    expect(result.breakdowns).toContainEqual({
+      key: 'revenue-source',
+      title: 'Revenue by plan & counter sales',
+      rows: [
+        { key: 'Home 10Mbps', label: 'Home 10Mbps', amount: 2000, count: 1 },
+        {
+          key: 'counter-sales',
+          label: 'Counter & hardware sales',
+          amount: 750,
+          count: 1,
+        },
+      ],
+    });
+  });
 });
 
 describe('FinanceBreakdownService — school', () => {

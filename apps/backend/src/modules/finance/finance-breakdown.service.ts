@@ -125,6 +125,9 @@ export class FinanceBreakdownService {
     let restaurantOrderRevenue = 0;
     let inventoryCogs = 0;
     let wastageCost = 0;
+    let directIspRevenue = 0;
+    let directIspSales = 0;
+    const directIspDaily = new Map<string, number>();
     const commodityMap = new Map<string, { amount: number; qty: number }>();
     const inventoryDaily = new Map<string, DailyFinancialPoint>();
     const netProfitEntries: FinanceBreakdown['netProfitEntries'] = [];
@@ -149,6 +152,16 @@ export class FinanceBreakdownService {
 
       if (tx.type === 'SALE') {
         const rev = effectiveTransactionSaleAmount(tx);
+        // Direct counter sales by an ISP (no subscriber/invoice link) are real
+        // revenue and must appear alongside collected invoice payments. An
+        // equipment issue is linked to a subscriber and is counted through
+        // that invoice's payments instead, so it is excluded here.
+        if (businessType === 'ISP' && tx.subscriberId == null) {
+          directIspRevenue = roundMoney(directIspRevenue + rev);
+          directIspSales += 1;
+          directIspDaily.set(day, roundMoney((directIspDaily.get(day) ?? 0) + rev));
+          netProfitEntries.push({ timestamp: tx.createdAt, amount: rev });
+        }
         if (!isTableOrderConsumption) {
           inventoryRevenue = roundMoney(inventoryRevenue + rev);
           point.revenue = roundMoney(point.revenue + rev);
@@ -188,7 +201,7 @@ export class FinanceBreakdownService {
     // ── Revenue composition ───────────────────────────────────────────────────
     const usesExternal = INVOICE_REVENUE_VERTICALS.includes(businessType);
     const revenue = usesExternal
-      ? external.total
+      ? external.total + (businessType === 'ISP' ? directIspRevenue : 0)
       : businessType === 'RESTAURANT'
         ? restaurantOrderRevenue
         : businessType === 'SCHOOL'
@@ -254,8 +267,12 @@ export class FinanceBreakdownService {
     if (usesExternal) {
       for (const point of dailyMap.values()) {
         const inventoryPoint = inventoryDaily.get(point.date);
-        point.revenue -= inventoryPoint?.revenue ?? 0;
-        point.profit = point.revenue - point.cogs;
+        // Keep direct ISP counter sales in the daily trend; roll back only the
+        // inventory revenue that is represented by invoice payments.
+        const directRevenue =
+          businessType === 'ISP' ? (directIspDaily.get(point.date) ?? 0) : 0;
+        point.revenue -= (inventoryPoint?.revenue ?? 0) - directRevenue;
+        point.profit = roundMoney(point.revenue - point.cogs);
       }
     }
     for (const payment of external.daily) {
@@ -295,6 +312,15 @@ export class FinanceBreakdownService {
       .slice(0, 10);
 
     const breakdowns: BreakdownGroup[] = [];
+    if (businessType === 'ISP' && directIspRevenue > 0) {
+      external.byGroup.push({
+        key: 'counter-sales',
+        label: 'Counter & hardware sales',
+        amount: directIspRevenue,
+        count: directIspSales,
+      });
+      external.byGroup.sort((a, b) => b.amount - a.amount);
+    }
     if (usesExternal && external.byGroup.length > 0) {
       breakdowns.push({
         key: 'revenue-source',
@@ -302,7 +328,9 @@ export class FinanceBreakdownService {
           businessType === 'GUEST_HOUSE'
             ? 'Revenue by room'
             : businessType === 'ISP'
-              ? 'Revenue by plan'
+              ? external.byGroup.some((row) => row.key === 'counter-sales')
+                ? 'Revenue by plan & counter sales'
+                : 'Revenue by plan'
               : 'Revenue by source',
         rows: external.byGroup,
       });

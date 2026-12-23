@@ -73,4 +73,17 @@ export class InventoryController {
   ) {
     return this.inventoryService.deleteVariant(variantId, orgId);
   }
+
+  /**
+   * Permanent (hard) delete of a product and its variants. Refused when the
+   * item has stock/sales history so the append-only ledger stays intact.
+   */
+  @Roles(AppRole.OWNER, AppRole.MANAGER)
+  @Delete('products/:productId')
+  deleteProductPermanently(
+    @Param('productId') productId: string,
+    @OrgContext() orgId: string,
+  ) {
+    return this.inventoryService.deleteProductPermanently(productId, orgId);
+  }
 }

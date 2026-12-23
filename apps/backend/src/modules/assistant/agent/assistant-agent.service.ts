@@ -72,7 +72,8 @@ export class AssistantAgentService {
       // neutralise them before they reach the prompt.
       ...history.map((entry) =>
         entry.role === 'assistant' &&
-        this.claimsWriteCompleted(entry.content)
+        (this.claimsWriteCompleted(entry.content) ||
+          this.claimsProposalReady(entry.content))
           ? {
               ...entry,
               content:
@@ -242,15 +243,39 @@ export class AssistantAgentService {
       const fnCallRegex = new RegExp(`\\b(?:${escaped.join('|')})\\s*\\(`, 'i');
       if (fnCallRegex.test(content)) return true;
     }
-    if (
-      proposedCount === 0 &&
-      /\b(proposed to|review and approve|approve the proposal|ready for your review)\b/i.test(
-        content,
-      )
-    ) {
+    if (proposedCount === 0 && this.claimsProposalReady(content)) {
       return true;
     }
     return false;
+  }
+
+  /**
+   * An unbacked claim that a proposal exists or is waiting for approval. When
+   * the model did not create a proposal this turn the user has nothing to
+   * approve, yet replies such as "**Sale proposal created** … Tap **Approve**"
+   * or "I've prepared the sale for your approval" are exactly what a weaker
+   * model writes after it skips the tool call. Detect those claims so the loop
+   * can nudge it to call the tool (and never show the claim as the answer).
+   */
+  private claimsProposalReady(content: string | null): boolean {
+    if (!content) return false;
+    const text = content.replace(/[*_`#]+/g, ' ').replace(/\s+/g, ' ').trim();
+    return [
+      // "Sale proposal created", "the proposal is ready", "proposal prepared".
+      /\bproposal\b[^.!?]{0,40}\b(?:created|prepared|ready|generated|submitted|awaiting|pending)\b/i,
+      /\b(?:created|prepared|generated|submitted)\b[^.!?]{0,30}\bproposal\b/i,
+      // "for your approval", "awaiting your approval", "pending approval".
+      /\b(?:for|awaiting|pending|needs?)\s+(?:your\s+)?approval\b/i,
+      /\bready\s+for\s+(?:your\s+)?(?:review|approval)\b/i,
+      // "Tap Approve", "tap approve to complete the sale".
+      /\b(?:tap|click|press)\b[^.!?]{0,20}\b(?:approve|apply)\b/i,
+      // "Please review this proposal and approve it", "approve the sale proposal".
+      /\b(?:review|approve)\s+(?:this|the)\s+(?:sale\s+)?proposal\b/i,
+      /\b(?:approve|confirm)\s+(?:this|the)\s+(?:sale|payment|order|proposal)\b/i,
+      /\bproposal\s+(?:summary|id)\b/i,
+      // The original phrasing the guard was written for.
+      /\b(?:proposed to|review and approve|approve the proposal|ready for your review)\b/i,
+    ].some((pattern) => pattern.test(text));
   }
 
   /**

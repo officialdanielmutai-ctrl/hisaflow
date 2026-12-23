@@ -63,6 +63,22 @@ describe('per-vertical KPI arrangements', () => {
     ])
   })
 
+  it('ISP monthly revenue card includes stock sales while ARPU stays on subscriptions', () => {
+    const data: IspDashboardData = {
+      subscribers: { total: 4, active: 2, suspended: 1, churned: 1, activeRate: 50 },
+      openTickets: 1,
+      scheduledWorkOrders: 0,
+      monthlyRevenue: 4500,
+      subscriptionRevenue: 3000,
+      stockSalesRevenue: 1500,
+      generatedAt: new Date().toISOString(),
+    }
+    const content = contentOf(ISP_KPI_ROWS, data)
+    expect(content.get('monthly-revenue')?.value).toBe('KES 4,500')
+    expect(content.get('monthly-revenue')?.sublabel).toBe('Payments + stock sales')
+    expect(content.get('monthly-revenue')?.footnote).toBe('KES 1,500 ARPU / active sub')
+  })
+
   it('chemist keeps its metrics and value sources', () => {
     const data: ChemistDashboardData = {
       timeOfDay: 'morning',

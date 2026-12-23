@@ -1104,7 +1104,7 @@ export class IspAssistantToolsService implements AssistantToolProvider {
     return {
       name: 'get_fleet_revenue',
       description:
-        'Report the ISP dashboard figures for the current calendar month: collected subscriber invoice payments (monthlyRevenue) and the comparison with last month, the last 7 days of revenue, subscriber counts and active rate, open tickets and scheduled work orders. Read-only. Use for "how much did we make this month?" or "how is the ISP doing?". The revenue figure follows the ISP metrics definition (collected subscriber invoice payments); one-off stock/hardware sales are shown separately by get_sales_report (stockRevenue). Never invent a number.',
+        'Report the ISP dashboard figures for the current calendar month: monthlyRevenue (collected subscriber invoice payments plus direct over-the-counter stock/hardware sales), subscriptionRevenue and stockSalesRevenue separately, the comparison with last month, the last 7 days of revenue, subscriber counts and active rate, open tickets and scheduled work orders. Read-only. Use for "how much did we make this month?" or "how is the ISP doing?". Equipment issued to a subscriber is counted through its invoice payments, not again as a stock sale. Never invent a number.',
       kind: 'read',
       riskLevel: 'low',
       verticals: ISP,
@@ -1119,7 +1119,7 @@ export class IspAssistantToolsService implements AssistantToolProvider {
         return {
           ...summary,
           revenueBasis:
-            'Collected payments on subscriber invoices this month (voided invoices excluded). One-off stock/hardware sales are not included here; use get_sales_report for stockRevenue.',
+            'Collected payments on subscriber invoices this month (voided invoices excluded) plus direct over-the-counter stock sales with no subscriber link. Equipment linked to a subscriber is counted only through invoice payments.',
         };
       },
     };

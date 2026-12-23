@@ -310,6 +310,7 @@ describe('Data Integrity Reconciliation Suite (Phase B & F)', () => {
             { amount: 1500, recordedAt: now },
           ]),
         },
+        inventoryTransaction: { findMany: jest.fn(async () => []) },
       };
       const controller = new IspController({ db } as unknown as PrismaService);
 
@@ -318,6 +319,46 @@ describe('Data Integrity Reconciliation Suite (Phase B & F)', () => {
       expect(res.revenueComparison.deltaPct).toBeNull();
       expect(res.revenueComparison.status).toBe('no_previous_data');
       expect(res.dailySeries.revenue.reduce((s, b) => s + b.value, 0)).toBe(4000);
+    });
+
+    it('adds direct counter stock sales to monthlyRevenue but not subscriber-linked equipment issues', async () => {
+      const now = new Date();
+      const db: any = {
+        subscriber: { count: jest.fn(async () => 0) },
+        ticket: { count: jest.fn(async () => 0), findMany: jest.fn(async () => []) },
+        workOrder: { count: jest.fn(async () => 0), findMany: jest.fn(async () => []) },
+        payment: { findMany: jest.fn(async () => []) },
+        // Query filter excludes subscriber-linked rows in the database; the
+        // helper also computes revenue from what the filtered query returns.
+        inventoryTransaction: {
+          findMany: jest.fn(async () => [
+            {
+              quantityChange: -3,
+              reason: null,
+              metadata: null,
+              createdAt: now,
+              item: { sellingPrice: 250, isComposite: false },
+            },
+          ]),
+        },
+      };
+      const controller = new IspController({ db } as unknown as PrismaService);
+
+      const res = await controller.getDashboard(ORG_A);
+
+      expect(res.monthlyRevenue).toBe(750);
+      expect(res.stockSalesRevenue).toBe(750);
+      expect(res.subscriptionRevenue).toBe(0);
+      expect(res.dailySeries.revenue.reduce((s, b) => s + b.value, 0)).toBe(750);
+      expect(db.inventoryTransaction.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: expect.objectContaining({
+            organizationId: ORG_A,
+            type: 'SALE',
+            subscriberId: null,
+          }),
+        }),
+      );
     });
   });
 });

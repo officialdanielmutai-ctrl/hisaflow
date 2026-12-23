@@ -1,16 +1,23 @@
-﻿'use client';
+'use client';
 
 import { useState, useEffect } from 'react';
 import { useSearchParams, useRouter } from 'next/navigation';
+import { useAuth } from '@clerk/nextjs';
 import { useInventory } from '@/hooks/useInventory';
+import { useMyOrganization } from '@/hooks/useMyOrganization';
 import ProductCard from '@/components/system/ProductCard';
 import AddItemSheet from '@/components/mobile/AddItemSheet';
 import EditItemSheet from '@/components/mobile/EditItemSheet';
 import QuickTransactionSheet from '@/components/mobile/QuickTransactionSheet';
 import ReceiveStockSheet from '@/components/mobile/ReceiveStockSheet';
+import { PermanentDeleteDialog } from '@/components/inventory/PermanentDeleteDialog';
 import { PackageOpen } from 'lucide-react';
 import { useRole } from '@/hooks/useRole';
-import type { InventoryItem } from '@/services/inventory.service';
+import {
+  deleteInventoryProductPermanently,
+  type InventoryItem,
+  type Product,
+} from '@/services/inventory.service';
 import { OCR_DRAFT_STORAGE_KEY, type LabelOcrResult } from '@/hooks/useLabelOcrCapture';
 
 export default function InventoryPage() {
@@ -21,12 +28,17 @@ export default function InventoryPage() {
   const [txSheetOpen, setTxSheetOpen] = useState(false);
   const [editingItem, setEditingItem] = useState<InventoryItem | null>(null);
   const [receivingItem, setReceivingItem] = useState<InventoryItem | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<Product | null>(null);
+  const [deleting, setDeleting] = useState(false);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
   const [scanNotice, setScanNotice] = useState<string | null>(null);
   const [ocrDraft, setOcrDraft] = useState<LabelOcrResult | null>(null);
   const [filter, setFilter] = useState<'ALL' | 'LOW_STOCK'>(
     searchParams.get('filter') === 'LOW_STOCK' ? 'LOW_STOCK' : 'ALL'
   );
   const { canAddInventory, canEditInventory, isStaff } = useRole();
+  const { getToken } = useAuth();
+  const { membership } = useMyOrganization();
 
   const scannedBarcode = searchParams.get('action') === 'add' ? searchParams.get('barcode') : null;
 
@@ -86,6 +98,37 @@ export default function InventoryPage() {
     setOcrDraft(null);
     if (searchParams.get('action') === 'add') {
       router.replace('/inventory');
+    }
+  };
+
+  const closeDeleteDialog = () => {
+    if (deleting) return;
+    setDeleteTarget(null);
+    setDeleteError(null);
+  };
+
+  const confirmPermanentDelete = async () => {
+    if (!deleteTarget) return;
+    setDeleting(true);
+    setDeleteError(null);
+    try {
+      const token = await getToken();
+      if (!token || !membership?.organization.id) {
+        throw new Error('Not authenticated');
+      }
+      await deleteInventoryProductPermanently(
+        deleteTarget.id,
+        token,
+        membership.organization.id,
+      );
+      setDeleteTarget(null);
+      await mutate();
+    } catch (err) {
+      setDeleteError(
+        err instanceof Error ? err.message : 'Could not delete the item.',
+      );
+    } finally {
+      setDeleting(false);
     }
   };
 
@@ -195,6 +238,14 @@ export default function InventoryPage() {
               key={product.id} 
               product={product} 
               onClick={(variant) => setEditingItem(variant)}
+              onRequestDelete={
+                canEditInventory
+                  ? (target) => {
+                      setDeleteError(null);
+                      setDeleteTarget(target);
+                    }
+                  : undefined
+              }
             />
           ))}
         </div>
@@ -236,6 +287,14 @@ export default function InventoryPage() {
           setReceivingItem(null);
           mutate();
         }}
+      />
+
+      <PermanentDeleteDialog
+        product={deleteTarget}
+        busy={deleting}
+        error={deleteError}
+        onCancel={closeDeleteDialog}
+        onConfirm={() => void confirmPermanentDelete()}
       />
     </div>
   );

@@ -20,6 +20,10 @@ export interface IspDashboardData {
   openTickets: number;
   scheduledWorkOrders: number;
   monthlyRevenue: number;
+  /** Collected subscriber invoice payments this month. */
+  subscriptionRevenue?: number;
+  /** Direct over-the-counter stock sales this month. */
+  stockSalesRevenue?: number;
   revenueComparison?: PeriodComparison;
   dailySeries?: {
     revenue: SeriesBucket[];

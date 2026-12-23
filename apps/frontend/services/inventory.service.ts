@@ -1,4 +1,4 @@
-import { apiGet, apiPost, apiPatch } from '@/lib/api-client';
+import { apiGet, apiPost, apiPatch, apiDelete } from '@/lib/api-client';
 
 export interface PackagingUnit {
   id: string;
@@ -136,4 +136,27 @@ export async function updateInventoryItem(
   organizationId: string,
 ): Promise<Product> {
   return apiPatch<Product>(`/inventory/${id}`, token, organizationId, payload);
+}
+
+export interface DeleteInventoryProductResult {
+  deleted: boolean;
+  productId: string;
+  removedVariants: number;
+}
+
+/**
+ * PERMANENTLY deletes a product and its variants (hard delete; cannot be
+ * undone). The server refuses when the item has recorded sales/stock history
+ * so the append-only ledger stays intact.
+ */
+export async function deleteInventoryProductPermanently(
+  productId: string,
+  token: string,
+  organizationId: string,
+): Promise<DeleteInventoryProductResult> {
+  return apiDelete<DeleteInventoryProductResult>(
+    `/inventory/products/${productId}`,
+    token,
+    organizationId,
+  );
 }

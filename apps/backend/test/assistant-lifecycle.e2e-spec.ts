@@ -1,5 +1,5 @@
 import { INestApplication } from '@nestjs/common';
-import { Prisma } from '@prisma/client';
+import { Prisma, TransactionType } from '@prisma/client';
 import { PrismaService } from '../src/infrastructure/prisma.service';
 import { createE2eApp, request, truncateAll } from './utils/e2e-app';
 
@@ -441,10 +441,107 @@ describe('Assistant governed write path (e2e, real Postgres)', () => {
     expect(revenue.status).toBe(201);
     expect(revenue.body.result).toEqual(
       expect.objectContaining({
-        monthlyRevenue: expect.any(Number),
+        monthlyRevenue: 360,
+        subscriptionRevenue: 0,
+        stockSalesRevenue: 360,
         subscribers: expect.objectContaining({ total: 0, activeRate: 0 }),
       }),
     );
+
+    // The Home screen's Monthly Revenue card reads this endpoint: the approved
+    // direct stock sale (3 × 120) must show there as well.
+    const dashboard = await request(app, '/isp/dashboard', {
+      orgId: org.id,
+      userId: owner.id,
+    });
+    expect(dashboard.status).toBe(200);
+    expect(dashboard.body.monthlyRevenue).toBe(360);
+    expect(dashboard.body.stockSalesRevenue).toBe(360);
+  });
+
+  it('permanently deletes an unused inventory product and refuses one with stock history', async () => {
+    const { org, owner } = await seedOrg('HardDelete', 'DUKA');
+
+    const product = await prisma.db.product.create({
+      data: {
+        organizationId: org.id,
+        name: 'Unused item',
+        variants: {
+          create: [
+            {
+              organizationId: org.id,
+              name: 'Default',
+              unit: 'units',
+              quantity: new Prisma.Decimal('5'),
+            },
+          ],
+        },
+      },
+      include: { variants: true },
+    });
+    const variantId = product.variants[0].id;
+
+    const deleted = await request(app, `/inventory/products/${product.id}`, {
+      method: 'DELETE',
+      orgId: org.id,
+      userId: owner.id,
+    });
+    expect(deleted.status).toBe(200);
+    expect(deleted.body).toEqual({
+      deleted: true,
+      productId: product.id,
+      removedVariants: 1,
+    });
+    expect(
+      await prisma.db.product.findUnique({ where: { id: product.id } }),
+    ).toBeNull();
+    expect(
+      await prisma.db.inventoryItem.findUnique({ where: { id: variantId } }),
+    ).toBeNull();
+
+    const sold = await prisma.db.product.create({
+      data: {
+        organizationId: org.id,
+        name: 'Sold item',
+        variants: {
+          create: [
+            {
+              organizationId: org.id,
+              name: 'Default',
+              unit: 'units',
+              quantity: new Prisma.Decimal('4'),
+              sellingPrice: new Prisma.Decimal('120'),
+            },
+          ],
+        },
+      },
+      include: { variants: true },
+    });
+    const soldVariantId = sold.variants[0].id;
+    await prisma.db.inventoryTransaction.create({
+      data: {
+        organizationId: org.id,
+        itemId: soldVariantId,
+        type: TransactionType.SALE,
+        quantityBefore: new Prisma.Decimal('5'),
+        quantityChange: new Prisma.Decimal('-1'),
+        quantityAfter: new Prisma.Decimal('4'),
+      },
+    });
+
+    const blocked = await request(app, `/inventory/products/${sold.id}`, {
+      method: 'DELETE',
+      orgId: org.id,
+      userId: owner.id,
+    });
+    expect(blocked.status).toBe(409);
+    expect(blocked.body.message).toMatch(/recorded stock history/);
+    expect(
+      await prisma.db.product.findUnique({ where: { id: sold.id } }),
+    ).not.toBeNull();
+    expect(
+      await prisma.db.inventoryItem.findUnique({ where: { id: soldVariantId } }),
+    ).not.toBeNull();
   });
 
   it('refuses to execute approved arguments that changed after approval', async () => {

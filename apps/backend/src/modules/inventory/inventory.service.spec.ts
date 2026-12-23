@@ -39,6 +39,7 @@ function build(
       id: where.id,
       ...data,
     })),
+    delete: jest.fn(async ({ where }: any) => ({ id: where.id })),
   };
   const inventoryItem = {
     create: jest.fn(async ({ data }: any) => ({ id: 'v2', ...data })),
@@ -57,6 +58,7 @@ function build(
       id: where.id,
       ...data,
     })),
+    deleteMany: jest.fn(async () => ({ count: 0 })),
   };
   const packagingUnit = {
     create: jest.fn(async ({ data }: any) => ({ id: 'pack_1', ...data })),
@@ -72,7 +74,10 @@ function build(
   };
   const inventoryTransaction = {
     create: jest.fn(async ({ data }: any) => ({ id: 'tx_1', ...data })),
+    count: jest.fn(async () => 0),
   };
+  const tableOrderItem = { count: jest.fn(async () => 0) };
+  const recipeIngredient = { count: jest.fn(async () => 0) };
   const $transaction = jest.fn(async (operations: Promise<unknown>[]) => Promise.all(operations));
   const db: any = {
     product,
@@ -80,6 +85,8 @@ function build(
     packagingUnit,
     productCatalogEntry: catalogEntry,
     inventoryTransaction,
+    tableOrderItem,
+    recipeIngredient,
     $transaction,
   };
   const service = new InventoryService({ db } as unknown as PrismaService);
@@ -90,6 +97,8 @@ function build(
     packagingUnit,
     catalogEntry,
     inventoryTransaction,
+    tableOrderItem,
+    recipeIngredient,
     $transaction,
   };
 }
@@ -553,5 +562,71 @@ describe('InventoryService — variants and stock status', () => {
         }),
       );
     });
+  });
+});
+
+describe('InventoryService — permanent product deletion', () => {
+  function productWithVariants() {
+    return {
+      id: 'p1',
+      name: 'Sugar',
+      organizationId: ORG,
+      variants: [{ id: 'v1' }, { id: 'v2' }],
+    };
+  }
+
+  it('hard-deletes a product and its variants when there is no recorded history', async () => {
+    const { service, product, inventoryTransaction, $transaction } = build();
+    product.findFirst.mockResolvedValue(productWithVariants());
+    const tx = {
+      inventoryItem: { deleteMany: jest.fn(async () => ({ count: 2 })) },
+      product: { delete: jest.fn(async () => ({ id: 'p1' })) },
+    };
+    $transaction.mockImplementation(async (arg: any) => arg(tx));
+
+    const result = await service.deleteProductPermanently('p1', ORG);
+
+    expect(result).toEqual({ deleted: true, productId: 'p1', removedVariants: 2 });
+    expect(inventoryTransaction.count).toHaveBeenCalledWith({
+      where: { organizationId: ORG, itemId: { in: ['v1', 'v2'] } },
+    });
+    expect(tx.inventoryItem.deleteMany).toHaveBeenCalledWith({
+      where: { organizationId: ORG, id: { in: ['v1', 'v2'] } },
+    });
+    expect(tx.product.delete).toHaveBeenCalledWith({ where: { id: 'p1' } });
+  });
+
+  it('refuses a permanent delete when the item has stock or sales history', async () => {
+    const { service, product, inventoryTransaction, $transaction } = build();
+    product.findFirst.mockResolvedValue(productWithVariants());
+    inventoryTransaction.count.mockResolvedValue(2);
+
+    await expect(service.deleteProductPermanently('p1', ORG)).rejects.toThrow(
+      /recorded stock history/,
+    );
+    expect($transaction).not.toHaveBeenCalled();
+  });
+
+  it('refuses a permanent delete when the item is on a table order or used in a recipe', async () => {
+    for (const blocker of ['tableOrderItem', 'recipeIngredient'] as const) {
+      const { service, product, tableOrderItem, recipeIngredient, $transaction } =
+        build();
+      product.findFirst.mockResolvedValue(productWithVariants());
+      (blocker === 'tableOrderItem' ? tableOrderItem : recipeIngredient).count.mockResolvedValue(1);
+
+      await expect(service.deleteProductPermanently('p1', ORG)).rejects.toThrow(
+        /recorded stock history/,
+      );
+      expect($transaction).not.toHaveBeenCalled();
+    }
+  });
+
+  it('is tenant scoped: another organisation cannot delete the product', async () => {
+    const { service, $transaction } = build();
+
+    await expect(service.deleteProductPermanently('p1', OTHER_ORG)).rejects.toThrow(
+      NotFoundException,
+    );
+    expect($transaction).not.toHaveBeenCalled();
   });
 });

@@ -357,7 +357,7 @@ export class AssistantToolsService implements AssistantToolProvider {
     return {
       name: 'get_sales_report',
       description:
-        'Report recorded sales revenue for a period. Revenue includes stock sales for retail/restaurant businesses, room and ISP invoice payments, and school fee collections plus stock sales for schools. For an ISP, the top-line revenue is collected subscriber payments; one-off stock/hardware sales are reported separately in stockRevenue and topItems. The stock-specific count, units, average, credit totals, items and daily series are labelled separately. Read-only. Use for questions like “how were sales this week?”, “what sold best yesterday?” or “how much did we collect?”. Never invent a sales figure.',
+        'Report recorded sales revenue for a period. Revenue includes stock sales for retail/restaurant businesses, room and ISP invoice payments, and school fee collections plus stock sales for schools. For an ISP, revenue is collected subscriber invoice payments plus direct over-the-counter stock/hardware sales (unlinked to a subscriber); equipment issued to a subscriber is counted through its invoice payments, not again as a stock sale. The stock-specific count, units, average, credit totals, items and daily series are labelled separately. Read-only. Use for questions like “how were sales this week?”, “what sold best yesterday?” or “how much did we collect?”. Never invent a sales figure.',
       kind: 'read',
       riskLevel: 'low',
       parameters: {

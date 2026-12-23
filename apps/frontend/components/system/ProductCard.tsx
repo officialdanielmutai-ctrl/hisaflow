@@ -1,5 +1,14 @@
-import { PackageOpen, AlertTriangle, CheckCircle, ChevronDown, ChevronUp } from 'lucide-react';
-import { useState } from 'react';
+import {
+  PackageOpen,
+  AlertTriangle,
+  CheckCircle,
+  ChevronDown,
+  ChevronUp,
+  MoreVertical,
+  Trash2,
+} from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import type { Product, InventoryItem } from '@/services/inventory.service';
 import { formatCurrency } from '@/lib/utils';
 import { useMyOrganization } from '@/hooks/useMyOrganization';
@@ -8,13 +17,105 @@ import { useRole } from '@/hooks/useRole';
 interface ProductCardProps {
   product: Product;
   onClick?: (variant: InventoryItem) => void;
+  /** Called when the user chooses the permanent Delete action (parent confirms). */
+  onRequestDelete?: (product: Product) => void;
 }
 
-export default function ProductCard({ product, onClick }: ProductCardProps) {
+const LONG_PRESS_MS = 550;
+
+export default function ProductCard({
+  product,
+  onClick,
+  onRequestDelete,
+}: ProductCardProps) {
   const { membership } = useMyOrganization();
-  const { isStaff } = useRole();
+  const { isStaff, canEditInventory } = useRole();
   const currency = membership?.organization.currency || 'KES';
   const [expanded, setExpanded] = useState(false);
+  const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
+  const longPressTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const longPressOrigin = useRef<{ x: number; y: number } | null>(null);
+  const suppressClick = useRef(false);
+  const canDelete = Boolean(onRequestDelete) && canEditInventory;
+
+  useEffect(
+    () => () => {
+      if (longPressTimer.current) clearTimeout(longPressTimer.current);
+    },
+    [],
+  );
+
+  useEffect(() => {
+    if (!menu) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setMenu(null);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [menu]);
+
+  const cancelLongPress = () => {
+    if (longPressTimer.current) clearTimeout(longPressTimer.current);
+    longPressTimer.current = null;
+    longPressOrigin.current = null;
+  };
+
+  const openMenuAt = (x: number, y: number) => {
+    const width = 210;
+    const height = 64;
+    const left =
+      typeof window !== 'undefined'
+        ? Math.max(8, Math.min(x, window.innerWidth - width - 8))
+        : x;
+    const top =
+      typeof window !== 'undefined'
+        ? Math.max(8, Math.min(y, window.innerHeight - height - 8))
+        : y;
+    setMenu({ x: left, y: top });
+  };
+
+  const startLongPress = (event: React.PointerEvent<HTMLDivElement>) => {
+    if (!canDelete) return;
+    // Left button / touch only; undefined appears in some synthetic events.
+    if (event.button !== undefined && event.button !== 0) return;
+    // Buttons inside the card keep their own behaviour (more, chevron, etc).
+    if ((event.target as HTMLElement).closest('button')) return;
+    cancelLongPress();
+    suppressClick.current = false;
+    const x = event.clientX;
+    const y = event.clientY;
+    longPressOrigin.current = { x, y };
+    longPressTimer.current = setTimeout(() => {
+      suppressClick.current = true;
+      openMenuAt(x, y);
+    }, LONG_PRESS_MS);
+  };
+
+  const moveLongPress = (event: React.PointerEvent<HTMLDivElement>) => {
+    const origin = longPressOrigin.current;
+    if (!origin) return;
+    if (
+      Math.abs(event.clientX - origin.x) > 10 ||
+      Math.abs(event.clientY - origin.y) > 10
+    ) {
+      cancelLongPress();
+    }
+  };
+
+  const handleContextMenu = (event: React.MouseEvent<HTMLDivElement>) => {
+    if (!canDelete) return;
+    event.preventDefault();
+    cancelLongPress();
+    openMenuAt(event.clientX, event.clientY);
+  };
+
+  const toggleExpanded = () => {
+    if (suppressClick.current) {
+      suppressClick.current = false;
+      return;
+    }
+    setExpanded((current) => !current);
+  };
 
   const totalQuantity = product.variants.reduce((sum, v) => sum + Number(v.quantity), 0);
   const totalVolume = product.variants.reduce((sum, v) => {
@@ -61,10 +162,19 @@ export default function ProductCard({ product, onClick }: ProductCardProps) {
   const hasLowStock = product.variants.some(v => v.status === 'LOW' || v.status === 'OUT_OF_STOCK');
 
   return (
-    <div className="overflow-hidden rounded-2xl border border-[var(--color-border)] bg-[var(--color-bg-surface)] shadow-sm transition-all hover:shadow-md">
+    <div
+      data-testid={`product-card-${product.id}`}
+      className="overflow-hidden rounded-2xl border border-[var(--color-border)] bg-[var(--color-bg-surface)] shadow-sm transition-all hover:shadow-md"
+      onContextMenu={handleContextMenu}
+      onPointerDown={startLongPress}
+      onPointerMove={moveLongPress}
+      onPointerUp={cancelLongPress}
+      onPointerLeave={cancelLongPress}
+      onPointerCancel={cancelLongPress}
+    >
       <div 
         className="flex cursor-pointer items-center justify-between p-4"
-        onClick={() => setExpanded(!expanded)}
+        onClick={toggleExpanded}
       >
         <div className="flex items-center gap-3">
           <div
@@ -96,6 +206,20 @@ export default function ProductCard({ product, onClick }: ProductCardProps) {
               </span>
             )}
           </div>
+          {canDelete && (
+            <button
+              type="button"
+              aria-label={`${product.name} actions`}
+              onClick={(event) => {
+                event.stopPropagation();
+                const rect = event.currentTarget.getBoundingClientRect();
+                openMenuAt(rect.right - 8, rect.bottom + 4);
+              }}
+              className="flex h-9 w-9 items-center justify-center rounded-full text-[var(--color-text-secondary)] hover:bg-[var(--color-bg-elevated)]"
+            >
+              <MoreVertical size={18} aria-hidden="true" />
+            </button>
+          )}
           <button className="text-[var(--color-text-secondary)]">
             {expanded ? <ChevronUp size={20} /> : <ChevronDown size={20} />}
           </button>
@@ -151,6 +275,43 @@ export default function ProductCard({ product, onClick }: ProductCardProps) {
           ))}
         </div>
       )}
+
+      {menu &&
+        canDelete &&
+        typeof document !== 'undefined' &&
+        createPortal(
+          <>
+            <div
+              className="fixed inset-0 z-40"
+              aria-hidden="true"
+              onClick={() => setMenu(null)}
+              onContextMenu={(event) => {
+                event.preventDefault();
+                setMenu(null);
+              }}
+            />
+            <div
+              role="menu"
+              aria-label={`${product.name} actions`}
+              className="fixed z-50 min-w-[200px] overflow-hidden rounded-xl border border-[var(--color-border)] bg-[var(--color-bg-surface)] p-1 shadow-xl"
+              style={{ left: menu.x, top: menu.y }}
+            >
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  setMenu(null);
+                  onRequestDelete?.(product);
+                }}
+                className="flex w-full items-center gap-2 rounded-lg px-3 py-2.5 text-left text-sm font-semibold text-[var(--color-status-critical)] hover:bg-[var(--color-bg-elevated)]"
+              >
+                <Trash2 size={16} aria-hidden="true" />
+                Delete item permanently
+              </button>
+            </div>
+          </>,
+          document.body,
+        )}
     </div>
   );
 }

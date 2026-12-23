@@ -653,6 +653,111 @@ describe('AssistantAgentService', () => {
     ).toBe(true);
   });
 
+  it('retries when the model claims a sale proposal was created without calling record_sale', async () => {
+    const buildProposal = jest.fn(() => ({
+      args: { itemName: 'Panadol', quantity: 100 },
+      summary: 'Sell 100 pcs of Panadol',
+    }));
+    const { service, provider } = build({
+      tools: [writeTool('record_sale', buildProposal)],
+      completions: [
+        {
+          content:
+            '**Sale proposal created** - **Item:** Panadol - **Quantity:** 100 pcs. Tap **Approve** to complete the sale and update stock.',
+          toolCalls: [],
+        },
+        {
+          content: null,
+          toolCalls: [
+            {
+              id: 'call_sale_2',
+              name: 'record_sale',
+              args: { itemName: 'Panadol', quantity: 100 },
+            },
+          ],
+        },
+        {
+          content: 'Please review and approve the sale proposal.',
+          toolCalls: [],
+        },
+      ],
+    });
+
+    const result = await service.run(
+      'org_1',
+      'user_1',
+      false,
+      'Sold 100 pcs of Panadol',
+    );
+
+    expect(provider.complete).toHaveBeenCalledTimes(3);
+    expect(result.proposals).toHaveLength(1);
+    expect(result.proposals[0].tool).toBe('record_sale');
+    expect(result.reply).not.toMatch(/sale proposal created|tap approve/i);
+  });
+
+  it('never shows an unbacked "Sale proposal created" reply when the retry still skips the tool', async () => {
+    const fake =
+      '**Sale proposal created** - **Item:** Panadol. Tap **Approve** to complete the sale.';
+    const { service, provider } = build({
+      tools: [writeTool('record_sale', jest.fn())],
+      completions: [
+        { content: fake, toolCalls: [] },
+        { content: fake, toolCalls: [] },
+      ],
+    });
+
+    const result = await service.run(
+      'org_1',
+      'user_1',
+      false,
+      'Sold 100 pcs of Panadol',
+    );
+
+    expect(provider.complete).toHaveBeenCalledTimes(2);
+    expect(result.proposals).toHaveLength(0);
+    expect(result.reply).not.toMatch(/sale proposal created|tap approve/i);
+    expect(result.reply).toContain("couldn't prepare");
+  });
+
+  it('neutralises earlier unbacked "proposal created" claims in history', async () => {
+    const { service, provider } = build({
+      tools: [writeTool('record_sale', jest.fn())],
+      completions: [{ content: 'Ready.', toolCalls: [] }],
+    });
+
+    await service.run(
+      'org_1',
+      'user_1',
+      false,
+      'Sold 100 pcs of Panadol',
+      [
+        { role: 'user', content: 'Sold 100 pcs of Panadol' },
+        {
+          role: 'assistant',
+          content:
+            '**Sale proposal created** - Tap **Approve** to complete the sale.',
+          toolCalls: [],
+        },
+      ],
+    );
+
+    const messages = (
+      (provider.complete as jest.Mock).mock.calls[0][0] as Array<{
+        role: string;
+        content: string | null;
+      }>
+    );
+    const assistantHistory = messages.filter((m) => m.role === 'assistant');
+    expect(
+      assistantHistory.some(
+        (m) =>
+          typeof m.content === 'string' &&
+          /sale proposal created|tap approve/i.test(m.content),
+      ),
+    ).toBe(false);
+  });
+
   it('routes each vertical to the tools for its own duties', async () => {
     const cases: Array<[string, string[]]> = [
       [

@@ -227,7 +227,7 @@ export function IspDashboard() {
           <BentoSalesPair
             salesAmount={data.monthlyRevenue}
             purchaseAmount={data.subscribers.active}
-            topLabel="Monthly Revenue (MRR)"
+            topLabel="Monthly Revenue"
             topIcon={CircleDollarSign}
             topUnit="KES"
             bottomLabel="Active Subscribers"

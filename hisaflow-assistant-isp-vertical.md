@@ -33,7 +33,7 @@ All paths are relative to `apps/backend/src/modules/assistant/` unless stated.
 | `list_overdue_subscribers` | subscribers + invoices | unpaid invoice past due, with balance |
 | `list_open_tickets` | `GET /tickets?status=OPEN` | resolve a ticket ID before resolving |
 | `list_routers` | `RoutersService.findAll` | list MikroTik routers (status/last test/subscriber count; never credentials); resolves the router ID for `test_router` |
-| `get_fleet_revenue` | ISP dashboard helper (`isp/isp-dashboard.ts`) | current-month collected subscriber payments + prior-month comparison, 7-day revenue series, subscriber counts/active rate, open tickets, scheduled work orders |
+| `get_fleet_revenue` | ISP dashboard helper (`isp/isp-dashboard.ts`) | current-month revenue (collected subscriber invoice payments **plus** direct over-the-counter stock sales), the `subscriptionRevenue` / `stockSalesRevenue` split, prior-month comparison, 7-day revenue series, subscriber counts/active rate, open tickets, scheduled work orders |
 
 **Writes (proposal-only; commit calls the same domain service the manual UI calls):**
 
@@ -60,6 +60,21 @@ hardware or supplies (e.g. grounding wire) resolves the item, checks stock and
 commits an inventory `SALE` through `TransactionsService.create` after approval.
 Installing equipment to a named subscriber still goes through `issue_equipment`
 (linked to the subscriber and optionally charged to their invoice).
+
+**Revenue definition (updated 2026-12-23 evening):** ISP revenue now equals
+collected subscriber invoice payments **plus direct over-the-counter stock
+sales** — `InventoryTransaction` `SALE` rows with `subscriberId = null`, valued
+at the item's selling price (or applied tier price). Equipment issued to a
+subscriber is linked to that subscriber (`subscriberId` set) and is counted only
+through the invoice payments, so it is never double-counted. The dashboard
+(`monthlyRevenue`, `revenueComparison`, `dailySeries.revenue`), the
+`FinanceBreakdownService` (Finance page, `get_financial_breakdown`,
+`get_sales_report`) and `get_fleet_revenue` all use this one definition; the
+dashboard response also exposes `subscriptionRevenue` and `stockSalesRevenue`.
+`docs/metrics-dictionary.md` `isp.revenue` was updated to match. Because the
+number is computed from the stored ledger rows, a previously approved direct
+sale (e.g. the 30 m × Ksh 250 grounding wire = Ksh 7,500) appears without any
+backfill.
 
 The vertical-agnostic foundation tools (`search_inventory`, `get_low_stock`, `create_note`, `send_email`, `send_sms`, `log_unsupported_intent`) remain available to ISP; `search_inventory` is what resolves equipment item IDs for `issue_equipment`. The DUKA stock tools stay retail-only.
 
@@ -106,7 +121,7 @@ High-risk churn uses the Phase D two-tap confirm automatically; financial and st
 
 ## 6. Remaining / deferred
 
-- **P1 ISP tools (done 2026-12-23):** `list_routers`, `test_router`, `router_suspend`, `router_reconnect` and `get_fleet_revenue` (the backlog's `record_fleet_revenue` dashboard read). `router_suspend`/`router_reconnect` require a subscriber already linked to a router, reuse `RouterActionService` (audit + retries), and a failed router result is thrown so the proposal ends `FAILED` rather than falsely "applied". One-off stock sales use the shared `record_sale`; the ISP top-line revenue definition is unchanged (collected subscriber invoice payments from the metrics dictionary) and one-off stock sales show in `get_sales_report`'s `stockRevenue`/`topItems`.
+- **P1 ISP tools (done 2026-12-23):** `list_routers`, `test_router`, `router_suspend`, `router_reconnect` and `get_fleet_revenue` (the backlog's `record_fleet_revenue` dashboard read). `router_suspend`/`router_reconnect` require a subscriber already linked to a router, reuse `RouterActionService` (audit + retries), and a failed router result is thrown so the proposal ends `FAILED` rather than falsely "applied". One-off stock sales use the shared `record_sale` and now count in revenue: collected subscriber invoice payments **plus** direct unlinked stock sales (see the revenue note in §2). `get_sales_report`'s `stockRevenue` still lists all stock sales separately for the product breakdown.
 - **P2:** `send_suspension_notice` (per-customer consent, high-risk).
 - **Not added:** a `link_router` tool (linking a router/account reference stays on the subscriber screen; the router actions refuse with a clear message until it is set).
 - **Live shadow run** on the ISP characterization set with `assistant.shadow` (default off) — needs the seeded environment and the configured `hisaflow-assistant` gateway group.

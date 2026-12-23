@@ -13,6 +13,40 @@ Update this file after every meaningful implementation change.
 
 ## Completed
 
+- **2026-12-23 (evening) — Chemist fake-proposal guard, ISP revenue includes
+  stock sales, permanent inventory delete via right-click/long-press (branch
+  `fix/assistant-sales-isp-revenue-delete`, rollback tag
+  `pre-chemist-isp-sale-delete-fix-backup` at `c0f05ba`).** Full record:
+  `docs/assistant-sale-followup-progress-tracker.md`.
+  - **Chemist:** production messages showed the model replying "**Sale proposal
+    created** … Tap **Approve**" with zero new proposals after the first sale
+    was approved. `hasLeakedToolCallOrFakeProposal` did not match that wording.
+    Added `claimsProposalReady()` (proposal created/ready, for your approval,
+    review/approve this proposal, tap Approve, approve the sale, proposal
+    summary, …). With no proposal in the turn the loop nudges the model once to
+    call the write tool; if it repeats, the reply is replaced with an honest
+    "nothing was saved" message. Earlier proposal-claim history is neutralised
+    too.
+  - **ISP revenue:** the approved record_sale (30 m grounding wire × Ksh 250 =
+    Ksh 7,500) was an inventory SALE row while the Monthly Revenue card summed
+    only invoice payments. `getIspDashboardSummary` now adds direct
+    over-the-counter stock sales (`subscriberId = null`) to monthlyRevenue,
+    comparison and 7-day series, exposes `subscriptionRevenue` /
+    `stockSalesRevenue`, and `FinanceBreakdownService` (Finance page,
+    `get_sales_report`, `get_financial_breakdown`) follows the same definition.
+    Equipment issued to a subscriber stays counted only via its invoice
+    payments (no double count). No backfill needed; no schema change.
+    `docs/metrics-dictionary.md` + ISP doc updated.
+  - **Inventory delete:** right-click or 550 ms long-press on a ProductCard
+    opens a "Delete item permanently" menu (also a keyboard-accessible
+    three-dot actions button). A warning dialog ("This cannot be undone…")
+    confirms; owner/manager only. New `DELETE /inventory/products/:productId`
+    → `InventoryService.deleteProductPermanently` hard-deletes the product and
+    its variants in one transaction. Refused with 409 when the item has stock
+    ledger / table-order / recipe-ingredient history (append-only ledger).
+  - **Verified:** backend unit 1074/1075 (only pre-existing gateway allowlist
+    failure), e2e 42/42, frontend 561/561, admin 12/12, theme 14/14, all
+    typechecks, format, lint, build 5/5.
 - **2026-12-23 — Assistant vertical duty parity, incl. ISP stock-sale and P1
   tools (branch `fix/assistant-vertical-duty-parity`, rollback tag
   `pre-assistant-vertical-duty-fix-backup` at `317bc6e`).** Full record:
