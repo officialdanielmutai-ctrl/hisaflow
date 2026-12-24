@@ -26,6 +26,8 @@ import {
   createChatNoteFromMessage,
   getChatActivity,
   getChatSections,
+  getChatPreferences,
+  updateChatPreferences,
   createChatSection,
   addChatSectionChannel,
   removeChatSectionChannel,
@@ -46,6 +48,7 @@ import {
   type ChatSearchResult,
   type ChatActivityResponse,
   type ChatSection,
+  type ChatPreferences,
 } from '@/services/chat.service';
 import { getStaffMembers, type StaffMember } from '@/services/organizations.service';
 import { prepareChatImage } from '@/lib/chat-image';
@@ -140,6 +143,18 @@ function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : 'Something went wrong';
 }
 
+function toTimeInput(minutes: number | null): string {
+  if (minutes == null) return '';
+  return `${String(Math.floor(minutes / 60)).padStart(2, '0')}:${String(minutes % 60).padStart(2, '0')}`;
+}
+
+function fromTimeInput(value: string): number | null {
+  if (!value) return null;
+  const [hours, mins] = value.split(':').map(Number);
+  if (!Number.isFinite(hours) || !Number.isFinite(mins)) return null;
+  return hours * 60 + mins;
+}
+
 function typingText(typing: Record<string, { name: string; at: number }>, me: string | null): string {
   const now = Date.now();
   const names = Object.entries(typing)
@@ -228,6 +243,16 @@ export default function ChatWorkspace() {
   });
   const [sections, setSections] = useState<ChatSection[]>([]);
   const [sectionFilter, setSectionFilter] = useState<string | null>(null);
+  const [prefs, setPrefs] = useState<ChatPreferences>({
+    quietStart: null,
+    quietEnd: null,
+    previewsOff: false,
+  });
+  const [prefsOpen, setPrefsOpen] = useState(false);
+  const [prefsStart, setPrefsStart] = useState('');
+  const [prefsEnd, setPrefsEnd] = useState('');
+  const [prefsOff, setPrefsOff] = useState(false);
+  const [prefsError, setPrefsError] = useState<string | null>(null);
 
   const [activeId, setActiveId] = useState<string | null>(null);
   const [channel, setChannel] = useState<ChatChannelDetails | null>(null);
@@ -374,6 +399,8 @@ export default function ChatWorkspace() {
         if (!token) return;
         const data = await getChatSections(token, orgId);
         if (!cancelled) setSections(data.sections);
+        const prefData = await getChatPreferences(token, orgId);
+        if (!cancelled) setPrefs(prefData);
       } catch {
         // Sections are optional; the chat list still works without them.
       }
@@ -1080,6 +1107,36 @@ export default function ChatWorkspace() {
     }
   };
 
+  const openPreferences = () => {
+    setPrefsStart(toTimeInput(prefs.quietStart));
+    setPrefsEnd(toTimeInput(prefs.quietEnd));
+    setPrefsOff(prefs.previewsOff);
+    setPrefsError(null);
+    setPrefsOpen(true);
+  };
+
+  const savePreferences = async () => {
+    const quietStart = fromTimeInput(prefsStart);
+    const quietEnd = fromTimeInput(prefsEnd);
+    if ((quietStart == null) !== (quietEnd == null)) {
+      setPrefsError('Set both quiet-hours times, or neither');
+      return;
+    }
+    try {
+      const token = await tokenOrThrow();
+      const saved = await updateChatPreferences(token, orgId as string, {
+        quietStart,
+        quietEnd,
+        previewsOff: prefsOff,
+      });
+      setPrefs(saved);
+      setPrefsOpen(false);
+      setPrefsError(null);
+    } catch (err) {
+      setPrefsError(errorMessage(err));
+    }
+  };
+
   const notifyTyping = () => {
     if (!activeId || Date.now() - lastTypingRef.current < 4000) return;
     lastTypingRef.current = Date.now();
@@ -1331,6 +1388,13 @@ export default function ChatWorkspace() {
             className="shrink-0 rounded-full border border-dashed border-[var(--color-border)] px-2 py-0.5 text-[11px] text-[var(--color-text-muted)]"
           >
             + Section
+          </button>
+          <button
+            type="button"
+            onClick={openPreferences}
+            className="shrink-0 rounded-full border border-dashed border-[var(--color-border)] px-2 py-0.5 text-[11px] text-[var(--color-text-muted)]"
+          >
+            Quiet hours
           </button>
         </div>
         <div className="px-2 pb-2">
@@ -1848,6 +1912,80 @@ export default function ChatWorkspace() {
             )
           )}
         </aside>
+      )}
+
+      {prefsOpen && (
+        <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/40 p-3 sm:items-center">
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label="Notification preferences"
+            className="w-full max-w-sm rounded-2xl border border-[var(--color-border)] bg-[var(--color-bg-surface)] p-4 shadow-2xl"
+          >
+            <div className="mb-2 flex items-center justify-between">
+              <h2 className="text-base font-bold">Quiet hours & previews</h2>
+              <button
+                type="button"
+                aria-label="Close notification preferences"
+                onClick={() => setPrefsOpen(false)}
+                className="flex h-9 w-9 items-center justify-center rounded-full"
+              >
+                <X size={16} />
+              </button>
+            </div>
+            <p className="mb-3 text-xs text-[var(--color-text-secondary)]">
+              Applies to all your chats. During quiet hours pushes are silenced;
+              unread counts still update in the app.
+            </p>
+            <label className="mb-2 block text-xs font-semibold text-[var(--color-text-secondary)]">
+              Quiet from
+              <input
+                type="time"
+                value={prefsStart}
+                onChange={(event) => setPrefsStart(event.target.value)}
+                className="mt-1 w-full rounded-lg border border-[var(--color-border)] bg-[var(--color-bg-base)] p-2 text-sm"
+              />
+            </label>
+            <label className="mb-2 block text-xs font-semibold text-[var(--color-text-secondary)]">
+              Quiet until
+              <input
+                type="time"
+                value={prefsEnd}
+                onChange={(event) => setPrefsEnd(event.target.value)}
+                className="mt-1 w-full rounded-lg border border-[var(--color-border)] bg-[var(--color-bg-base)] p-2 text-sm"
+              />
+            </label>
+            <label className="mt-2 flex items-center gap-2 text-xs">
+              <input
+                type="checkbox"
+                checked={prefsOff}
+                onChange={(event) => setPrefsOff(event.target.checked)}
+              />
+              Hide message previews in push notifications
+            </label>
+            {prefsError && (
+              <p role="alert" className="mt-2 text-xs text-red-600">
+                {prefsError}
+              </p>
+            )}
+            <div className="mt-4 flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setPrefsOpen(false)}
+                className="min-h-[44px] rounded-xl border border-[var(--color-border)] px-4 text-sm font-semibold"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={() => void savePreferences()}
+                className="min-h-[44px] rounded-xl bg-[var(--color-accent)] px-4 text-sm font-semibold text-white"
+              >
+                Save
+              </button>
+            </div>
+          </div>
+        </div>
       )}
 
       {/* New chat modal */}

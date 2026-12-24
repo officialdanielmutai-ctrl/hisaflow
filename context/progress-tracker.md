@@ -13,6 +13,22 @@ Update this file after every meaningful implementation change.
 
 ## Completed
 
+- **2026-12-24 (goal round 6) — Team Chat per-user quiet hours + push preview
+  preference.**
+  - Additive migration `20261224000300_add_chat_preferences` adds
+    `chat_user_preferences` (org+user): quietStart/quietEnd minutes in EAT and
+    previewsOff. `GET/PATCH /chat/preferences` (own row only); both bounds or
+    neither, start ≠ end.
+  - `chat-quiet-hours.ts` (`eatMinutesOfDay`, `isQuietTime`, cross-midnight
+    windows) with 4 unit cases. `dispatchPush` skips push inside a recipient's
+    quiet window (unread still updates in-app) and sends preview-off users
+    `New message in #channel` (DMs already text-free). UI “Quiet hours” dialog
+    with time inputs + hide-previews checkbox.
+  - Chat e2e **21/21**; backend unit **1078/1079** (only pre-existing gateway
+    failure); full e2e **63/63**; frontend 569/569; admin 12/12; theme 14/14;
+    format/lint/typechecks/build 5/5.
+  - Remaining Layer 9: load test, org retention setting, full accessibility
+    audit, per-instance rate limiter, link previews.
 - **2026-12-24 (goal round 5) — Team Chat custom sidebar sections (Layer 7
   complete).**
   - Additive migration `20261224000200_add_chat_sections` adds `chat_sections`

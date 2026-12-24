@@ -24,6 +24,7 @@ import { NotificationsService } from '../notifications/notifications.service';
 import { NotesService } from '../notes/notes.service';
 import {
   ChatMemberSettingsDto,
+  ChatPreferencesDto,
   CreateChatChannelDto,
   CreateChatDmDto,
   EditChatMessageDto,
@@ -31,6 +32,7 @@ import {
   UpdateChatChannelDto,
 } from './dto/chat.dto';
 import { randomUUID } from 'crypto';
+import { isQuietTime } from './chat-quiet-hours';
 
 const PAGE_DEFAULT = 30;
 const PAGE_MAX = 100;
@@ -1912,6 +1914,52 @@ export class ChatService {
     return { lastReadSeq, unreadCount };
   }
 
+  // ── Quiet hours / notification preferences (Layer 9) ──────────────────────
+
+  async getPreferences(organizationId: string, userId: string) {
+    const pref = await this.prisma.db.chatUserPreference.findUnique({
+      where: { organizationId_userId: { organizationId, userId } },
+    });
+    return pref
+      ? {
+          quietStart: pref.quietStart,
+          quietEnd: pref.quietEnd,
+          previewsOff: pref.previewsOff,
+        }
+      : { quietStart: null as number | null, quietEnd: null as number | null, previewsOff: false };
+  }
+
+  async updatePreferences(
+    organizationId: string,
+    userId: string,
+    dto: ChatPreferencesDto,
+  ) {
+    const current = await this.getPreferences(organizationId, userId);
+    const quietStart =
+      dto.quietStart !== undefined ? dto.quietStart : current.quietStart;
+    const quietEnd = dto.quietEnd !== undefined ? dto.quietEnd : current.quietEnd;
+    if ((quietStart == null) !== (quietEnd == null)) {
+      throw new BadRequestException(
+        'Set both quiet-hours start and end, or neither',
+      );
+    }
+    if (quietStart != null && quietEnd != null && quietStart === quietEnd) {
+      throw new BadRequestException('Quiet hours start and end must differ');
+    }
+    const previewsOff =
+      dto.previewsOff !== undefined ? dto.previewsOff : current.previewsOff;
+    const saved = await this.prisma.db.chatUserPreference.upsert({
+      where: { organizationId_userId: { organizationId, userId } },
+      update: { quietStart, quietEnd, previewsOff },
+      create: { organizationId, userId, quietStart, quietEnd, previewsOff },
+    });
+    return {
+      quietStart: saved.quietStart,
+      quietEnd: saved.quietEnd,
+      previewsOff: saved.previewsOff,
+    };
+  }
+
   // ── Typing / presence (Layer 2) ───────────────────────────────────────────
 
   // ── Conversation depth (Layer 4) ─────────────────────────────────────────
@@ -2295,6 +2343,10 @@ export class ChatService {
       const isBigChannel =
         channel.type === ChatChannelType.CHANNEL && members.length > 8;
       const recipients: string[] = [];
+      const preferences = await this.prisma.db.chatUserPreference.findMany({
+        where: { organizationId, userId: { in: memberIds } },
+      });
+      const prefsById = new Map(preferences.map((pref) => [pref.userId, pref]));
 
       for (const member of members) {
         if (member.userId === authorId) continue;
@@ -2322,7 +2374,13 @@ export class ChatService {
         if (muted) {
           notify = directMention || channelMention;
         }
-        if (notify) recipients.push(member.userId);
+        if (notify) {
+          const pref = prefsById.get(member.userId);
+          if (pref && isQuietTime(new Date(now), pref.quietStart, pref.quietEnd)) {
+            continue;
+          }
+          recipients.push(member.userId);
+        }
       }
       if (recipients.length === 0) return;
 
@@ -2335,12 +2393,29 @@ export class ChatService {
       const preview = isDm
         ? `New message from ${authorName}`
         : `${authorName}: ${body.replace(/\s+/g, ' ').slice(0, 140)}`;
-      await this.notifications.sendPushToUsers(recipients, {
+      const previewRecipients = recipients.filter(
+        (id) => !prefsById.get(id)?.previewsOff,
+      );
+      const hiddenPreviewRecipients = recipients.filter(
+        (id) => prefsById.get(id)?.previewsOff,
+      );
+      const base = {
         title,
-        body: preview,
         url: `/chat?c=${channel.id}`,
         tag: `chat-${channel.id}`,
-      });
+      };
+      if (previewRecipients.length > 0) {
+        await this.notifications.sendPushToUsers(previewRecipients, {
+          ...base,
+          body: preview,
+        });
+      }
+      if (hiddenPreviewRecipients.length > 0) {
+        await this.notifications.sendPushToUsers(hiddenPreviewRecipients, {
+          ...base,
+          body: isDm ? preview : `New message in #${channel.name ?? 'channel'}`,
+        });
+      }
     } catch {
       // Push is best-effort and must never fail the message send.
     }

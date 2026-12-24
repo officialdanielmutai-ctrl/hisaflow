@@ -31,8 +31,13 @@ what still needs doing before a public rollout. Chat stays behind the
 - **Rate limit is per-process in-memory.** With multiple API instances the
   effective limits multiply; move the window to Postgres/Redis before broad
   rollout (the LISTEN/NOTIFY bus already handles cross-instance events).
-- **Quiet hours** cannot be enforced — there is no per-user quiet-hours setting
-  in the repo yet (see `FOUND_ISSUES.md` F7). Notification levels + mute work.
+- **Quiet hours** are enforced for chat push: `ChatUserPreference` stores
+  quietStart/quietEnd as minutes since midnight in EAT (cross-midnight windows
+  supported; equal bounds = no quiet) and `previewsOff`. `dispatchPush` skips
+  push recipients inside their window (in-app unread still updates) and sends
+  preview-off users `New message in #channel` instead of message text (DM
+  previews were already text-free). UI: Quiet hours dialog in the chat list.
+  Limits: user-wide, not per-chat; other modules' push has no quiet-hours model.
 - **Retention & export.** Messages are kept indefinitely (an organisation-chosen
   retention period is still a follow-up). A DPA self-service export is
   available to any role at `GET /exports/my-chat-messages`: a CSV of the

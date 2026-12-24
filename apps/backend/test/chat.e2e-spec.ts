@@ -1348,4 +1348,41 @@ describe('Team Chat (e2e, real Postgres)', () => {
     expect(deleted.status).toBe(200);
     expect(deleted.body.sections).toEqual([]);
   });
+
+  it('stores per-user quiet hours and preview preferences with validation', async () => {
+    await enableChat();
+    const { org, users } = await seedOrg('Prefs', ['OWNER', 'STAFF']);
+    const [owner, staff] = users;
+    const initial = await call(org.id, owner.id, '/chat/preferences');
+    expect(initial.status).toBe(200);
+    expect(initial.body).toEqual({ quietStart: null, quietEnd: null, previewsOff: false });
+
+    const saved = await call(org.id, owner.id, '/chat/preferences', {
+      method: 'PATCH',
+      body: { quietStart: 22 * 60, quietEnd: 7 * 60, previewsOff: true },
+    });
+    expect(saved.status).toBe(200);
+    expect(saved.body).toEqual({ quietStart: 1320, quietEnd: 420, previewsOff: true });
+
+    const staffPrefs = await call(org.id, staff.id, '/chat/preferences');
+    expect(staffPrefs.body).toEqual({ quietStart: null, quietEnd: null, previewsOff: false });
+
+    const halfSet = await call(org.id, owner.id, '/chat/preferences', {
+      method: 'PATCH',
+      body: { quietStart: 60, quietEnd: null },
+    });
+    expect(halfSet.status).toBe(400);
+    const equal = await call(org.id, owner.id, '/chat/preferences', {
+      method: 'PATCH',
+      body: { quietStart: 60, quietEnd: 60 },
+    });
+    expect(equal.status).toBe(400);
+
+    const cleared = await call(org.id, owner.id, '/chat/preferences', {
+      method: 'PATCH',
+      body: { quietStart: null, quietEnd: null },
+    });
+    expect(cleared.status).toBe(200);
+    expect(cleared.body).toEqual({ quietStart: null, quietEnd: null, previewsOff: true });
+  });
 });

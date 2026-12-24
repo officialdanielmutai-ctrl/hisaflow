@@ -2378,3 +2378,20 @@ model ChatSectionItem {
   @@index([sectionId])
   @@map("chat_section_items")
 }
+
+/// Per-user chat notification preferences (one per org membership).
+/// quietStart/quietEnd are minutes since midnight in Africa/Nairobi (EAT,
+/// UTC+3, no DST); null = no quiet hours. previewsOff hides message text from
+/// push previews.
+model ChatUserPreference {
+  id             String   @id @default(cuid())
+  organizationId String   @map("organization_id")
+  userId         String   @map("user_id")
+  quietStart     Int?     @map("quiet_start")
+  quietEnd       Int?     @map("quiet_end")
+  previewsOff    Boolean  @default(false) @map("previews_off")
+  updatedAt      DateTime @updatedAt @map("updated_at")
+
+  @@unique([organizationId, userId])
+  @@map("chat_user_preferences")
+}

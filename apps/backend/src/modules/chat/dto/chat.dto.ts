@@ -8,6 +8,7 @@ import {
   IsOptional,
   IsString,
   MaxLength,
+  Max,
   Min,
   MinLength,
   ValidateNested,
@@ -192,4 +193,22 @@ export class CreateChatSectionDto {
 export class AddChatSectionChannelDto {
   @IsString()
   channelId!: string;
+}
+
+export class ChatPreferencesDto {
+  @IsOptional()
+  @IsInt()
+  @Min(0)
+  @Max(1439)
+  quietStart?: number | null;
+
+  @IsOptional()
+  @IsInt()
+  @Min(0)
+  @Max(1439)
+  quietEnd?: number | null;
+
+  @IsOptional()
+  @IsBoolean()
+  previewsOff?: boolean;
 }

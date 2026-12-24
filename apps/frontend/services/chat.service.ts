@@ -386,6 +386,24 @@ export interface ChatSection {
   channelIds: string[];
 }
 
+export interface ChatPreferences {
+  quietStart: number | null;
+  quietEnd: number | null;
+  previewsOff: boolean;
+}
+
+export async function getChatPreferences(token: string, orgId: string) {
+  return apiGet<ChatPreferences>('/chat/preferences', token, orgId);
+}
+
+export async function updateChatPreferences(
+  token: string,
+  orgId: string,
+  payload: { quietStart?: number | null; quietEnd?: number | null; previewsOff?: boolean },
+) {
+  return apiPatch<ChatPreferences>('/chat/preferences', token, orgId, payload);
+}
+
 export async function getChatSections(token: string, orgId: string) {
   return apiGet<{ sections: ChatSection[] }>('/chat/sections', token, orgId);
 }

@@ -37,6 +37,7 @@ import {
   ChatInviteMembersDto,
   ChatMemberSettingsDto,
   ChatPresenceDto,
+  ChatPreferencesDto,
   ChatReactionDto,
   EditChatMessageDto,
   MarkChatReadDto,
@@ -149,6 +150,25 @@ export class ChatController {
       user.id,
       Number.isFinite(parsed) && parsed > 0 ? Math.floor(parsed) : 20,
     );
+  }
+
+  @Roles(...ANY_ROLE)
+  @Get('preferences')
+  getPreferences(
+    @OrgContext() orgId: string,
+    @CurrentUser() user: { id: string },
+  ) {
+    return this.chat.getPreferences(orgId, user.id);
+  }
+
+  @Roles(...ANY_ROLE)
+  @Patch('preferences')
+  updatePreferences(
+    @OrgContext() orgId: string,
+    @CurrentUser() user: { id: string },
+    @Body() dto: ChatPreferencesDto,
+  ) {
+    return this.chat.updatePreferences(orgId, user.id, dto);
   }
 
   @Roles(...ANY_ROLE)
