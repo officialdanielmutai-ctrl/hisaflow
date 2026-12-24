@@ -25,6 +25,7 @@ import { NotesService } from '../notes/notes.service';
 import {
   ChatMemberSettingsDto,
   ChatPreferencesDto,
+  ChatRetentionDto,
   CreateChatChannelDto,
   CreateChatDmDto,
   EditChatMessageDto,
@@ -369,6 +370,7 @@ export class ChatService {
   async listChats(organizationId: string, userId: string) {
     await this.ensureGeneral(organizationId, userId);
     await this.ensureAlertsChannel(organizationId, userId);
+    void this.maybeSweepRetention(organizationId);
 
     const memberships = await this.prisma.db.chatMember.findMany({
       where: { organizationId, userId },
@@ -1917,6 +1919,75 @@ export class ChatService {
         : undefined,
     );
     return { lastReadSeq, unreadCount };
+  }
+
+  // ── Organisation retention (Layer 9) ───────────────────────────────────────
+
+  async getRetention(organizationId: string) {
+    const setting = await this.prisma.db.chatRetentionSetting.findUnique({
+      where: { organizationId },
+    });
+    return { retentionDays: setting?.retentionDays ?? null };
+  }
+
+  async updateRetention(
+    organizationId: string,
+    userId: string,
+    dto: ChatRetentionDto,
+  ) {
+    const membership = await this.getOrgMembership(organizationId, userId);
+    if (membership.role !== 'OWNER') {
+      throw new ForbiddenException('Only an owner can change chat retention');
+    }
+    const days = dto.retentionDays ?? null;
+    if (days !== null && (!Number.isInteger(days) || days < 1 || days > 3650)) {
+      throw new BadRequestException('Retention must be between 1 and 3650 days, or null');
+    }
+    const saved = await this.prisma.db.chatRetentionSetting.upsert({
+      where: { organizationId },
+      update: { retentionDays: days, updatedById: userId },
+      create: { organizationId, retentionDays: days, updatedById: userId },
+    });
+    return { retentionDays: saved.retentionDays };
+  }
+
+  /**
+   * Deletes messages (and their thread replies via the self-relation cascade,
+   * plus old ChatEvent rows) older than the organisation's retention window.
+   * Returns how many top-level rows were deleted. Attachments of removed
+   * messages become orphaned (visible only to their uploader) — documented.
+   */
+  async pruneExpiredMessages(
+    organizationId: string,
+    now: Date = new Date(),
+  ): Promise<number> {
+    const setting = await this.prisma.db.chatRetentionSetting.findUnique({
+      where: { organizationId },
+    });
+    if (!setting?.retentionDays) return 0;
+    const cutoff = new Date(
+      now.getTime() - setting.retentionDays * 24 * 60 * 60 * 1000,
+    );
+    const deleted = await this.prisma.db.chatMessage.deleteMany({
+      where: { organizationId, createdAt: { lt: cutoff } },
+    });
+    await this.prisma.db.chatEvent
+      .deleteMany({ where: { organizationId, createdAt: { lt: cutoff } } })
+      .catch(() => undefined);
+    return deleted.count;
+  }
+
+  private readonly lastRetentionSweep = new Map<string, number>();
+
+  private async maybeSweepRetention(organizationId: string): Promise<void> {
+    const last = this.lastRetentionSweep.get(organizationId) ?? 0;
+    if (Date.now() - last < 60 * 60 * 1000) return;
+    this.lastRetentionSweep.set(organizationId, Date.now());
+    try {
+      await this.pruneExpiredMessages(organizationId);
+    } catch {
+      // Retention sweep is best-effort and must not fail a chat list request.
+    }
   }
 
   // ── Quiet hours / notification preferences (Layer 9) ──────────────────────

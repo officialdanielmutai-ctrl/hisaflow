@@ -2410,3 +2410,16 @@ model ChatRateCounter {
   @@index([bucket])
   @@map("chat_rate_counters")
 }
+
+/// Organisation-chosen chat retention (Layer 9). null retentionDays = keep
+/// indefinitely (the default). Messages older than the window are pruned by
+/// `ChatService.pruneExpiredMessages`, invoked opportunistically on chat list.
+model ChatRetentionSetting {
+  id             String   @id @default(cuid())
+  organizationId String   @unique @map("organization_id")
+  retentionDays  Int?     @map("retention_days")
+  updatedById    String?  @map("updated_by_id")
+  updatedAt      DateTime @updatedAt @map("updated_at")
+
+  @@map("chat_retention_settings")
+}

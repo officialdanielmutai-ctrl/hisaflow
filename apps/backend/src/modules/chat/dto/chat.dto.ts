@@ -212,3 +212,12 @@ export class ChatPreferencesDto {
   @IsBoolean()
   previewsOff?: boolean;
 }
+
+export class ChatRetentionDto {
+  /** null = keep indefinitely. */
+  @IsOptional()
+  @IsInt()
+  @Min(1)
+  @Max(3650)
+  retentionDays?: number | null;
+}

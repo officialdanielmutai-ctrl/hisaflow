@@ -39,12 +39,17 @@ what still needs doing before a public rollout. Chat stays behind the
   preview-off users `New message in #channel` instead of message text (DM
   previews were already text-free). UI: Quiet hours dialog in the chat list.
   Limits: user-wide, not per-chat; other modules' push has no quiet-hours model.
-- **Retention & export.** Messages are kept indefinitely (an organisation-chosen
-  retention period is still a follow-up). A DPA self-service export is
-  available to any role at `GET /exports/my-chat-messages`: a CSV of the
-  caller's OWN authored messages only — other people's messages (incl. DMs) are
-  never included and deleted rows export as `[deleted]`. No org-wide chat audit
-  export is offered (DMs stay private).
+- **Retention & export.** Default is keep indefinitely; an OWNER can set
+  `retentionDays` 1–3650 (or null) via `PATCH /chat/retention` (GET readable by
+  any member). Messages older than the window are deleted by
+  `pruneExpiredMessages`, invoked opportunistically at most hourly from
+  `listChats` (thread replies cascade via the self-relation; old `ChatEvent`
+  rows are removed; attachments of removed messages become orphaned and are
+  readable only by their uploader). There is no settings UI for retention yet.
+  A DPA self-service export is available to any role at
+  `GET /exports/my-chat-messages`: a CSV of the caller's OWN authored messages
+  only — other people's messages (incl. DMs) are never included and deleted
+  rows export as `[deleted]`. No org-wide chat audit export is offered.
 - **Rich text formatting** is rendered client-side by `lib/chat-format.tsx`:
   **bold**, *italic*, `code`, http(s) links and `- ` bullet lists; HTML in a body
   is rendered as literal text (no `dangerouslySetInnerHTML`). Link previews are

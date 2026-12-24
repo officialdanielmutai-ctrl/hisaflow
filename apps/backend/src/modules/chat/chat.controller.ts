@@ -38,6 +38,7 @@ import {
   ChatMemberSettingsDto,
   ChatPresenceDto,
   ChatPreferencesDto,
+  ChatRetentionDto,
   ChatReactionDto,
   EditChatMessageDto,
   MarkChatReadDto,
@@ -169,6 +170,22 @@ export class ChatController {
     @Body() dto: ChatPreferencesDto,
   ) {
     return this.chat.updatePreferences(orgId, user.id, dto);
+  }
+
+  @Roles(...ANY_ROLE)
+  @Get('retention')
+  getRetention(@OrgContext() orgId: string) {
+    return this.chat.getRetention(orgId);
+  }
+
+  @Roles(...ANY_ROLE)
+  @Patch('retention')
+  updateRetention(
+    @OrgContext() orgId: string,
+    @CurrentUser() user: { id: string },
+    @Body() dto: ChatRetentionDto,
+  ) {
+    return this.chat.updateRetention(orgId, user.id, dto);
   }
 
   @Roles(...ANY_ROLE)

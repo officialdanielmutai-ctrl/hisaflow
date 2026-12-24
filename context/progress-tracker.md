@@ -13,6 +13,18 @@ Update this file after every meaningful implementation change.
 
 ## Completed
 
+- **2026-12-24 (goal round 9) — Team Chat organisation retention setting.**
+  - Additive migration `20261224000500_add_chat_retention` adds
+    `chat_retention_settings`. `GET /chat/retention` (any member),
+    `PATCH /chat/retention` (OWNER only, 403 otherwise; null or 1–3650 days).
+  - `ChatService.pruneExpiredMessages` deletes messages older than the window
+    (thread replies cascade) + old ChatEvent rows; `listChats` triggers it
+    opportunistically at most hourly per org. No settings UI yet.
+  - Chat e2e 22/22; full e2e 64/64; backend unit 1078/1079 (only pre-existing
+    gateway failure); frontend 569/569; admin 12/12; theme 14/14;
+    format/lint/typechecks/build 5/5 green. Docs updated.
+  - Remaining Layer 9: load test, focus trap/restore, remaining small hit areas,
+    device screen-reader/contrast audit, link previews, retention UI.
 - **2026-12-24 (goal round 8) — Team Chat accessibility tweaks:** primary chat
   controls enlarged to 44 px (`h-11 w-11`: header activity/new channel/new DM,
   back, details, composer mention/attach/link/send, thread close/send, details

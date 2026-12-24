@@ -1385,4 +1385,73 @@ describe('Team Chat (e2e, real Postgres)', () => {
     expect(cleared.status).toBe(200);
     expect(cleared.body).toEqual({ quietStart: null, quietEnd: null, previewsOff: true });
   });
+
+  it('lets an owner set message retention and prunes only messages older than the window', async () => {
+    await enableChat();
+    const { org, users } = await seedOrg('Retention', ['OWNER', 'STAFF']);
+    const [owner, staff] = users;
+    const created = await createChannel(org.id, owner.id, {
+      name: 'retention-room',
+      memberIds: [staff.id],
+    });
+    const channelId = created.body.id as string;
+    const fresh = await call(
+      org.id,
+      staff.id,
+      `/chat/channels/${channelId}/messages`,
+      { method: 'POST', body: { body: 'fresh message' } },
+    );
+    expect(fresh.status).toBe(201);
+
+    const seqRow = await prisma.db.chatChannel.update({
+      where: { id: channelId },
+      data: { nextSeq: { increment: 1 } },
+      select: { nextSeq: true },
+    });
+    const oldMessage = await prisma.db.chatMessage.create({
+      data: {
+        organizationId: org.id,
+        channelId,
+        authorId: staff.id,
+        seq: seqRow.nextSeq,
+        body: 'very old message',
+        createdAt: new Date(Date.now() - 30 * 24 * 3600 * 1000),
+      },
+    });
+
+    const initial = await call(org.id, owner.id, '/chat/retention');
+    expect(initial.body).toEqual({ retentionDays: null });
+    const denied = await call(org.id, staff.id, '/chat/retention', {
+      method: 'PATCH',
+      body: { retentionDays: 7 },
+    });
+    expect(denied.status).toBe(403);
+    const bad = await call(org.id, owner.id, '/chat/retention', {
+      method: 'PATCH',
+      body: { retentionDays: 0 },
+    });
+    expect(bad.status).toBe(400);
+    const set = await call(org.id, owner.id, '/chat/retention', {
+      method: 'PATCH',
+      body: { retentionDays: 7 },
+    });
+    expect(set.status).toBe(200);
+    expect(set.body).toEqual({ retentionDays: 7 });
+
+    const chatService = app.get(ChatService);
+    const pruned = await chatService.pruneExpiredMessages(org.id);
+    expect(pruned).toBe(1);
+    expect(
+      await prisma.db.chatMessage.findUnique({ where: { id: oldMessage.id } }),
+    ).toBeNull();
+    expect(
+      await prisma.db.chatMessage.findUnique({ where: { id: fresh.body.id } }),
+    ).not.toBeNull();
+
+    const cleared = await call(org.id, owner.id, '/chat/retention', {
+      method: 'PATCH',
+      body: { retentionDays: null },
+    });
+    expect(cleared.body).toEqual({ retentionDays: null });
+  });
 });
