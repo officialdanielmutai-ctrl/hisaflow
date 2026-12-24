@@ -16,8 +16,8 @@
 | 0 | Audit and decisions | ✅ Done | — | `DECISIONS.md`, `FOUND_ISSUES.md`; baseline recorded below |
 | 1 | Data and core API | ✅ Done | see git log | v1 schema + migration `20261224000000_add_team_chat`; chat module; `canManageChat`; Team tier `team_chat`; flag gate; channels/DMs/messages/read/unread/edit/delete; 8 e2e |
 | 2 | Realtime | ✅ Done | see git log | SSE `/chat/stream` (replay + heartbeat 25 s), `/chat/events` polling cursor, pg LISTEN/NOTIFY bus + in-process fan-out, typing + presence; replay/SSE e2e |
-| 3 | UI shell | ☐ Pending | — | chat entry, list, conversation, composer, optimistic send, outbox/retry |
-| 4 | Conversation depth | ☐ Pending | — | threads, follows, reactions, mentions, edit/delete, pins, saves |
+| 3 | UI shell | ✅ Done | see git log | `/chat` route (lazy `next/dynamic`), Chat entry + unread badge in desktop sidebar & mobile bottom nav, list filters/pins/unread, conversation, composer, optimistic send, localStorage outbox + retry + online auto-retry, SSE reconnect + 15 s polling fallback, typing/presence |
+| 4 | Conversation depth | ✅ Done | see git log | thread side panel + replies, auto-follow (backend), reaction chips (quick emojis), mention picker, inline edit, author/manager delete tombstone, pin/save, notification level / mute / pin / close-DM settings, channel settings + archive, add members, new channel / DM modal (public channel discovery + join) |
 | 5 | Notifications | ☐ Pending | — | per-chat levels, per-user push, suppression, grouping, badges |
 | 6 | Attachments | ☐ Pending | — | Postgres blob store, authorised reads |
 | 7 | Find and organise | ☐ Pending | — | search, activity, mute/close/archive, sections |
@@ -51,3 +51,19 @@ Last verified state at `6438857`:
   - Existing backend unit suite re-run after permission/tier additions:
     1074/1075 (only the pre-existing gateway allowlist failure).
   - Frontend suite: 561/561 (permission list additions did not regress).
+
+- **2026-12-24 — Layers 3 + 4**
+  - Frontend `tsc` ✅. New `services/chat.service.ts` + spec (4 tests) → frontend
+    suite **565/565**, 64 files (added `services/**/*.spec.ts` to vitest include;
+    additive only).
+  - Backend `tsc` ✅. Chat e2e extended for reactions/save/pin/member settings/
+    invites/archive permissions → **11/11**.
+  - UI: `/chat` lazy route, `ChatWorkspace` (list filters, pinned section,
+    unread/mention badges, conversation, day dividers, composer, optimistic
+    send, localStorage outbox retry, SSE consumption/polling fallback,
+    typing/presence), thread panel, reactions, edit/delete, pin/save,
+    details panel settings, new channel/DM modal with public-channel
+    discovery/join. Chat nav entry + unread badge added to DesktopSidebar and
+    BottomNav (only rendered when the availability probe says the flag is on).
+  - Not yet in this layer (next): attachments (6), notifications (5), search /
+    activity (7), record cards + message→note + #alerts (8), harden (9).

@@ -82,7 +82,8 @@ describe('Team Chat (e2e, real Postgres)', () => {
 
     const off = await call(org.id, owner.id, '/chat/availability');
     expect(off.status).toBe(200);
-    expect(off.body).toEqual({
+    expect(off.body).toMatchObject({
+      userId: owner.id,
       enabled: false,
       tierAllowed: true,
       canManageChat: true,
@@ -700,5 +701,101 @@ describe('Team Chat (e2e, real Postgres)', () => {
     expect(text).toContain('message.created');
     expect(text).toContain(message.body.id);
     await reader.cancel().catch(() => undefined);
+  });
+
+  it('handles reactions, saves, pins, member settings, invites and archive permissions', async () => {
+    await enableChat();
+    const { org, users } = await seedOrg('Depth', ['OWNER', 'STAFF', 'STAFF']);
+    const [owner, staffA, staffB] = users;
+    const created = await createChannel(org.id, owner.id, {
+      name: 'depth-room',
+      memberIds: [staffA.id],
+    });
+    const channelId = created.body.id as string;
+    const message = await call(
+      org.id,
+      staffA.id,
+      `/chat/channels/${channelId}/messages`,
+      { method: 'POST', body: { body: 'hello depth' } },
+    );
+    const messageId = message.body.id as string;
+
+    const react = await call(org.id, staffA.id, `/chat/messages/${messageId}/reactions`, {
+      method: 'POST',
+      body: { emoji: '👍' },
+    });
+    expect(react.status).toBe(201);
+    expect(react.body.active).toBe(true);
+    const reacted = await call(org.id, staffA.id, `/chat/messages/${messageId}`);
+    expect(reacted.body.reactions).toEqual([{ emoji: '👍', count: 1, reactedByMe: true }]);
+    const unreact = await call(org.id, staffA.id, `/chat/messages/${messageId}/reactions`, {
+      method: 'POST',
+      body: { emoji: '👍' },
+    });
+    expect(unreact.body.active).toBe(false);
+
+    const saved = await call(org.id, owner.id, `/chat/messages/${messageId}/save`, {
+      method: 'POST',
+    });
+    expect(saved.body.saved).toBe(true);
+    const savedView = await call(org.id, owner.id, `/chat/messages/${messageId}`);
+    expect(savedView.body.savedByMe).toBe(true);
+
+    const pin = await call(org.id, owner.id, `/chat/messages/${messageId}/pin`, {
+      method: 'POST',
+    });
+    expect(pin.body.pinned).toBe(true);
+    const channelView = await call(org.id, owner.id, `/chat/channels/${channelId}`);
+    expect(channelView.body.pinnedMessageIds).toContain(messageId);
+
+    const settings = await call(
+      org.id,
+      staffA.id,
+      `/chat/channels/${channelId}/members/me`,
+      {
+        method: 'PATCH',
+        body: { notificationLevel: 'MENTIONS_ONLY', pinned: true },
+      },
+    );
+    expect(settings.status).toBe(200);
+    expect(settings.body).toMatchObject({ notificationLevel: 'MENTIONS_ONLY' });
+    expect(settings.body.pinnedAt).toBeTruthy();
+
+    const inviteDenied = await call(
+      org.id,
+      staffA.id,
+      `/chat/channels/${channelId}/members`,
+      { method: 'POST', body: { userIds: [staffB.id] } },
+    );
+    expect(inviteDenied.status).toBe(403);
+    const invited = await call(
+      org.id,
+      owner.id,
+      `/chat/channels/${channelId}/members`,
+      { method: 'POST', body: { userIds: [staffB.id] } },
+    );
+    expect(invited.status).toBe(201);
+    expect(
+      invited.body.members.some((m: { userId: string }) => m.userId === staffB.id),
+    ).toBe(true);
+
+    const archiveDenied = await call(
+      org.id,
+      staffA.id,
+      `/chat/channels/${channelId}/archive`,
+      { method: 'POST' },
+    );
+    expect(archiveDenied.status).toBe(403);
+    const archived = await call(
+      org.id,
+      owner.id,
+      `/chat/channels/${channelId}/archive`,
+      { method: 'POST' },
+    );
+    expect(archived.body.archived).toBe(true);
+    const afterArchive = await call(org.id, owner.id, '/chat/chats');
+    expect(afterArchive.body.chats.map((c: { id: string }) => c.id)).not.toContain(
+      channelId,
+    );
   });
 });

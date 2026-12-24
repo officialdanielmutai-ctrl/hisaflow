@@ -26,10 +26,14 @@ import { ChatStreamService } from './chat-stream.service';
 import {
   CreateChatChannelDto,
   CreateChatDmDto,
+  ChatInviteMembersDto,
+  ChatMemberSettingsDto,
   ChatPresenceDto,
+  ChatReactionDto,
   EditChatMessageDto,
   MarkChatReadDto,
   SendChatMessageDto,
+  UpdateChatChannelDto,
 } from './dto/chat.dto';
 
 const ANY_ROLE = [AppRole.OWNER, AppRole.MANAGER, AppRole.STAFF] as const;
@@ -255,5 +259,91 @@ export class ChatController {
     @Body() dto: MarkChatReadDto,
   ) {
     return this.chat.markRead(orgId, user.id, id, dto.seq);
+  }
+
+  // ── Layer 4: reactions, saves, pins, settings, membership ──────────────────
+
+  @Roles(...ANY_ROLE)
+  @Post('messages/:id/reactions')
+  toggleReaction(
+    @OrgContext() orgId: string,
+    @CurrentUser() user: { id: string },
+    @Param('id') id: string,
+    @Body() dto: ChatReactionDto,
+  ) {
+    return this.chat.toggleReaction(orgId, user.id, id, dto.emoji);
+  }
+
+  @Roles(...ANY_ROLE)
+  @Post('messages/:id/save')
+  toggleSave(
+    @OrgContext() orgId: string,
+    @CurrentUser() user: { id: string },
+    @Param('id') id: string,
+  ) {
+    return this.chat.toggleSave(orgId, user.id, id);
+  }
+
+  @Roles(...ANY_ROLE)
+  @Post('messages/:id/pin')
+  togglePin(
+    @OrgContext() orgId: string,
+    @CurrentUser() user: { id: string },
+    @Param('id') id: string,
+  ) {
+    return this.chat.togglePin(orgId, user.id, id);
+  }
+
+  @Roles(...ANY_ROLE)
+  @Patch('channels/:id/members/me')
+  updateMySettings(
+    @OrgContext() orgId: string,
+    @CurrentUser() user: { id: string },
+    @Param('id') id: string,
+    @Body() dto: ChatMemberSettingsDto,
+  ) {
+    return this.chat.updateMySettings(orgId, user.id, id, dto);
+  }
+
+  @Roles(...ANY_ROLE)
+  @Patch('channels/:id')
+  updateChannel(
+    @OrgContext() orgId: string,
+    @CurrentUser() user: { id: string },
+    @Param('id') id: string,
+    @Body() dto: UpdateChatChannelDto,
+  ) {
+    return this.chat.updateChannel(orgId, user.id, id, dto);
+  }
+
+  @Roles(...ANY_ROLE)
+  @Post('channels/:id/archive')
+  archiveChannel(
+    @OrgContext() orgId: string,
+    @CurrentUser() user: { id: string },
+    @Param('id') id: string,
+  ) {
+    return this.chat.setChannelArchived(orgId, user.id, id, true);
+  }
+
+  @Roles(...ANY_ROLE)
+  @Post('channels/:id/unarchive')
+  unarchiveChannel(
+    @OrgContext() orgId: string,
+    @CurrentUser() user: { id: string },
+    @Param('id') id: string,
+  ) {
+    return this.chat.setChannelArchived(orgId, user.id, id, false);
+  }
+
+  @Roles(...ANY_ROLE)
+  @Post('channels/:id/members')
+  addMembers(
+    @OrgContext() orgId: string,
+    @CurrentUser() user: { id: string },
+    @Param('id') id: string,
+    @Body() dto: ChatInviteMembersDto,
+  ) {
+    return this.chat.addMembers(orgId, user.id, id, dto.userIds);
   }
 }

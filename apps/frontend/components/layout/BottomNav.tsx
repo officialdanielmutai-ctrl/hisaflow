@@ -10,9 +10,12 @@ import {
   Plus,
   Bed,
   CalendarDays,
-  Users
+  Users,
+  MessagesSquare,
+  type LucideIcon,
 } from 'lucide-react';
 import { useRole } from '@/hooks/useRole';
+import { useChatAvailability, useChatUnreadTotal } from '@/hooks/useChatShell';
 import { cn } from '@/lib/utils';
 
 const ownerTabs = [
@@ -86,6 +89,15 @@ export default function BottomNav({ className }: { className?: string } = {}) {
     visibleTabs = ispTabs;
   }
 
+  const chatAvailability = useChatAvailability();
+  const chatUnread = useChatUnreadTotal(chatAvailability);
+  const tabs: Array<{ href: string; label: string; icon: LucideIcon; isFab?: boolean }> = [
+    ...visibleTabs,
+  ];
+  if (chatAvailability?.enabled) {
+    tabs.push({ href: '/chat', label: 'Chat', icon: MessagesSquare });
+  }
+
   return (
     <nav
       aria-label="Mobile Navigation"
@@ -95,7 +107,7 @@ export default function BottomNav({ className }: { className?: string } = {}) {
       )}
     >
       <div className="flex items-center justify-around h-20 px-2">
-        {visibleTabs.map((tab) => {
+        {tabs.map((tab) => {
           const isActive =
             pathname === tab.href ||
             (tab.href !== '/' && pathname.startsWith(tab.href.split('?')[0]));
@@ -125,13 +137,20 @@ export default function BottomNav({ className }: { className?: string } = {}) {
               data-walkthrough-href={tab.href.split('?')[0]}
               className="flex flex-col items-center justify-center gap-1 flex-1 h-full pt-2"
             >
-              <tab.icon
-                className={`h-6 w-6 ${
-                  isActive
-                    ? 'text-[var(--color-accent)] fill-[var(--color-accent)]/10'
-                    : 'text-[var(--color-text-muted)]'
-                }`}
-              />
+              <span className="relative">
+                <tab.icon
+                  className={`h-6 w-6 ${
+                    isActive
+                      ? 'text-[var(--color-accent)] fill-[var(--color-accent)]/10'
+                      : 'text-[var(--color-text-muted)]'
+                  }`}
+                />
+                {tab.href === '/chat' && chatUnread.unread > 0 && (
+                  <span className="absolute -right-2 -top-1 min-w-[16px] rounded-full bg-[var(--color-accent)] px-1 text-center text-[9px] font-bold leading-4 text-white">
+                    {chatUnread.unread > 9 ? '9+' : chatUnread.unread}
+                  </span>
+                )}
+              </span>
               <span
                 className={`text-[10px] font-medium ${
                   isActive

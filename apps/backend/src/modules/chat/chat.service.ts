@@ -19,10 +19,12 @@ import {
 } from '../../core/constants/permissions.constant';
 import { ChatRealtimeService, ChatEventEnvelope } from './chat-realtime.service';
 import {
+  ChatMemberSettingsDto,
   CreateChatChannelDto,
   CreateChatDmDto,
   EditChatMessageDto,
   SendChatMessageDto,
+  UpdateChatChannelDto,
 } from './dto/chat.dto';
 
 const PAGE_DEFAULT = 30;
@@ -1270,6 +1272,262 @@ export class ChatService {
 
   // ── Typing / presence (Layer 2) ───────────────────────────────────────────
 
+  // ── Conversation depth (Layer 4) ─────────────────────────────────────────
+
+  async toggleReaction(
+    organizationId: string,
+    userId: string,
+    messageId: string,
+    emoji: string,
+  ) {
+    const message = await this.prisma.db.chatMessage.findFirst({
+      where: { id: messageId, organizationId },
+    });
+    if (!message) throw new NotFoundException('Message not found');
+    await this.membershipOrThrow(organizationId, userId, message.channelId);
+    if (message.deletedAt) {
+      throw new BadRequestException('Message was deleted');
+    }
+    const cleanEmoji = emoji.trim().slice(0, 32);
+    if (!cleanEmoji) throw new BadRequestException('Emoji is required');
+    const existing = await this.prisma.db.chatReaction.findUnique({
+      where: {
+        messageId_userId_emoji: { messageId, userId, emoji: cleanEmoji },
+      },
+    });
+    let active: boolean;
+    if (existing) {
+      await this.prisma.db.chatReaction.delete({ where: { id: existing.id } });
+      active = false;
+    } else {
+      await this.prisma.db.chatReaction.create({
+        data: { organizationId, messageId, userId, emoji: cleanEmoji },
+      });
+      active = true;
+    }
+    await this.recordAndPublish(organizationId, message.channelId, 'reaction.updated', {
+      channelId: message.channelId,
+      messageId,
+      seq: message.seq,
+      userId,
+      emoji: cleanEmoji,
+      active,
+    });
+    return { messageId, emoji: cleanEmoji, active };
+  }
+
+  async toggleSave(organizationId: string, userId: string, messageId: string) {
+    const message = await this.prisma.db.chatMessage.findFirst({
+      where: { id: messageId, organizationId },
+    });
+    if (!message) throw new NotFoundException('Message not found');
+    await this.membershipOrThrow(organizationId, userId, message.channelId);
+    if (message.deletedAt) {
+      throw new BadRequestException('Message was deleted');
+    }
+    const existing = await this.prisma.db.chatSavedMessage.findUnique({
+      where: { messageId_userId: { messageId, userId } },
+    });
+    if (existing) {
+      await this.prisma.db.chatSavedMessage.delete({ where: { id: existing.id } });
+      return { messageId, saved: false };
+    }
+    await this.prisma.db.chatSavedMessage.create({
+      data: { organizationId, messageId, userId },
+    });
+    return { messageId, saved: true };
+  }
+
+  async togglePin(organizationId: string, userId: string, messageId: string) {
+    const message = await this.prisma.db.chatMessage.findFirst({
+      where: { id: messageId, organizationId },
+    });
+    if (!message) throw new NotFoundException('Message not found');
+    await this.membershipOrThrow(organizationId, userId, message.channelId);
+    if (message.deletedAt) throw new BadRequestException('Message was deleted');
+    if (message.threadRootId) {
+      throw new BadRequestException('Only a top-level message can be pinned');
+    }
+    const existing = await this.prisma.db.chatPin.findUnique({
+      where: {
+        channelId_messageId: {
+          channelId: message.channelId,
+          messageId,
+        },
+      },
+    });
+    let pinned: boolean;
+    if (existing) {
+      await this.prisma.db.chatPin.delete({ where: { id: existing.id } });
+      pinned = false;
+    } else {
+      await this.prisma.db.chatPin.create({
+        data: {
+          organizationId,
+          channelId: message.channelId,
+          messageId,
+          createdById: userId,
+        },
+      });
+      pinned = true;
+    }
+    await this.recordAndPublish(organizationId, message.channelId, 'message.pin', {
+      channelId: message.channelId,
+      messageId,
+      seq: message.seq,
+      pinned,
+    });
+    return { messageId, pinned };
+  }
+
+  async updateMySettings(
+    organizationId: string,
+    userId: string,
+    channelId: string,
+    dto: ChatMemberSettingsDto,
+  ) {
+    const membership = await this.membershipOrThrow(
+      organizationId,
+      userId,
+      channelId,
+    );
+    const data: Prisma.ChatMemberUpdateInput = {};
+    if (dto.notificationLevel !== undefined) {
+      data.notificationLevel = dto.notificationLevel;
+    }
+    if (dto.mutedUntil !== undefined) {
+      if (dto.mutedUntil === null) {
+        data.mutedUntil = null;
+      } else {
+        const date = new Date(dto.mutedUntil);
+        if (Number.isNaN(date.getTime())) {
+          throw new BadRequestException('Invalid mute expiry');
+        }
+        data.mutedUntil = date;
+      }
+    }
+    if (dto.pinned !== undefined) {
+      data.pinnedAt = dto.pinned
+        ? (membership.pinnedAt ?? new Date())
+        : null;
+    }
+    if (dto.closed !== undefined) {
+      data.closedAt = dto.closed ? (membership.closedAt ?? new Date()) : null;
+    }
+    await this.prisma.db.chatMember.update({
+      where: { channelId_userId: { channelId, userId } },
+      data,
+    });
+    return this.getChannel(organizationId, userId, channelId);
+  }
+
+  async updateChannel(
+    organizationId: string,
+    userId: string,
+    channelId: string,
+    dto: UpdateChatChannelDto,
+  ) {
+    const membership = await this.membershipOrThrow(
+      organizationId,
+      userId,
+      channelId,
+    );
+    await this.assertCanManageChat(organizationId, userId);
+    const channel = membership.channel;
+    if (channel.systemKey) {
+      const orgMembership = await this.getOrgMembership(organizationId, userId);
+      if (orgMembership.role !== 'OWNER') {
+        throw new ForbiddenException('Only an owner can change this system channel');
+      }
+    }
+    const data: Prisma.ChatChannelUpdateInput = {};
+    if (dto.name !== undefined) {
+      const name = dto.name.trim().replace(/^#+/, '');
+      if (!name) throw new BadRequestException('Channel name is required');
+      data.name = name;
+    }
+    if (dto.topic !== undefined) data.topic = dto.topic?.trim() || null;
+    if (dto.visibility !== undefined && !channel.systemKey) {
+      data.visibility = dto.visibility;
+    }
+    if (dto.allowChannelMention !== undefined) {
+      data.allowChannelMention = dto.allowChannelMention;
+    }
+    await this.prisma.db.chatChannel.update({ where: { id: channelId }, data });
+    await this.recordAndPublish(organizationId, channelId, 'channel.updated', {
+      channelId,
+    });
+    return this.getChannel(organizationId, userId, channelId);
+  }
+
+  async setChannelArchived(
+    organizationId: string,
+    userId: string,
+    channelId: string,
+    archived: boolean,
+  ) {
+    await this.assertCanManageChat(organizationId, userId);
+    const channel = await this.prisma.db.chatChannel.findFirst({
+      where: { id: channelId, organizationId },
+    });
+    if (!channel) throw new NotFoundException('Chat not found');
+    if (channel.systemKey) {
+      throw new BadRequestException('System channels cannot be archived');
+    }
+    await this.prisma.db.chatChannel.update({
+      where: { id: channelId },
+      data: { archivedAt: archived ? new Date() : null },
+    });
+    await this.recordAndPublish(organizationId, channelId, 'channel.archived', {
+      channelId,
+      archived,
+    });
+    return { channelId, archived };
+  }
+
+  async addMembers(
+    organizationId: string,
+    userId: string,
+    channelId: string,
+    userIds: string[],
+  ) {
+    const membership = await this.membershipOrThrow(
+      organizationId,
+      userId,
+      channelId,
+    );
+    const channel = membership.channel;
+    if (channel.type === ChatChannelType.DM) {
+      throw new BadRequestException('A 1:1 chat cannot add members');
+    }
+    if (channel.type === ChatChannelType.CHANNEL) {
+      await this.assertCanManageChat(organizationId, userId);
+    }
+    const targets = [...new Set(userIds)].filter(Boolean);
+    if (targets.length === 0) throw new BadRequestException('Choose at least one person');
+    await this.assertOrgMembers(organizationId, targets);
+
+    const existing = await this.prisma.db.chatMember.findMany({
+      where: { channelId, userId: { in: targets } },
+      select: { userId: true },
+    });
+    const existingIds = new Set(existing.map((row) => row.userId));
+    const added = targets.filter((id) => !existingIds.has(id));
+    if (added.length > 0) {
+      await this.prisma.db.chatMember.createMany({
+        data: added.map((id) => ({ organizationId, channelId, userId: id })),
+        skipDuplicates: true,
+      });
+      for (const id of added) {
+        await this.recordAndPublish(organizationId, channelId, 'member.added', {
+          channelId,
+          userId: id,
+        });
+      }
+    }
+    return this.getChannel(organizationId, userId, channelId);
+  }
+
   async publishTyping(
     organizationId: string,
     userId: string,
@@ -1355,6 +1613,22 @@ export class ChatService {
       payload,
       createdAt: event.createdAt,
     };
+  }
+
+  private async recordAndPublish(
+    organizationId: string,
+    channelId: string | null,
+    type: string,
+    payload: Record<string, unknown>,
+  ): Promise<ChatEventEnvelope | null> {
+    const event = await this.recordEvent(
+      organizationId,
+      channelId,
+      type,
+      payload,
+    );
+    if (event) await this.publishEvent(event);
+    return event;
   }
 
   private async publishEvent(event: ChatEventEnvelope): Promise<void> {

@@ -16,6 +16,7 @@ export default defineConfig({
     include: [
       'lib/**/*.spec.ts',
       'lib/**/*.spec.tsx',
+      'services/**/*.spec.ts',
       'components/**/*.spec.tsx',
       'features/**/*.spec.ts',
       'features/**/*.spec.tsx',

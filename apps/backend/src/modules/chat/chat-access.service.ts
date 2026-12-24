@@ -18,6 +18,7 @@ function rolloutBucket(organizationId: string): number {
 }
 
 export interface ChatAvailability {
+  userId: string;
   enabled: boolean;
   tierAllowed: boolean;
   canManageChat: boolean;
@@ -101,6 +102,7 @@ export class ChatAccessService {
     );
 
     return {
+      userId,
       enabled,
       tierAllowed,
       canManageChat: permissions.includes(AppPermission.canManageChat),

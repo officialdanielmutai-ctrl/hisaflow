@@ -20,9 +20,11 @@ import {
   TicketCheck,
   CreditCard,
   Palette,
+  MessagesSquare,
 } from 'lucide-react'
 import { useMyOrganization } from '@/hooks/useMyOrganization'
 import { useAlerts } from '@/hooks/useAlerts'
+import { useChatAvailability, useChatUnreadTotal } from '@/hooks/useChatShell'
 import { UserButton, useUser } from '@clerk/nextjs'
 import { BusinessLogo } from '@/components/brand/BusinessLogo'
 import { cn } from '@/lib/utils'
@@ -39,6 +41,8 @@ export default function DesktopSidebar() {
   const { membership } = useMyOrganization()
   const { user } = useUser()
   const { data: alerts } = useAlerts()
+  const chatAvailability = useChatAvailability()
+  const chatUnread = useChatUnreadTotal(chatAvailability)
 
   const businessType = membership?.organization?.businessType || ''
   const isHospitality = ['GUEST_HOUSE', 'HOTEL', 'LODGE'].includes(businessType)
@@ -92,6 +96,21 @@ export default function DesktopSidebar() {
 
   // Cross-cutting productivity tools
   const secondaryNav: NavItem[] = [
+    ...(chatAvailability?.enabled
+      ? [
+          {
+            href: '/chat',
+            label: 'Chat',
+            icon: MessagesSquare,
+            badgeCount:
+              chatUnread.mentions > 0
+                ? chatUnread.mentions
+                : chatUnread.unread > 0
+                  ? chatUnread.unread
+                  : undefined,
+          } as NavItem,
+        ]
+      : []),
     { href: '/assistant', label: 'AI Assistant', icon: Sparkles },
     {
       href: '/alerts',
