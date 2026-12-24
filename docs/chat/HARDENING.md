@@ -45,7 +45,9 @@ what still needs doing before a public rollout. Chat stays behind the
   `pruneExpiredMessages`, invoked opportunistically at most hourly from
   `listChats` (thread replies cascade via the self-relation; old `ChatEvent`
   rows are removed; attachments of removed messages become orphaned and are
-  readable only by their uploader). There is no settings UI for retention yet.
+  readable only by their uploader). An organisation OWNER has a “Keep messages
+  for (all chats)” selector (Forever / 30 / 90 / 180 / 365 days) in the chat
+  details panel.
   A DPA self-service export is available to any role at
   `GET /exports/my-chat-messages`: a CSV of the caller's OWN authored messages
   only — other people's messages (incl. DMs) are never included and deleted

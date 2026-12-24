@@ -37,10 +37,12 @@ screen-reader audit still needs to cover._
   Still small: the per-message action bar (12 px icons with tiny padding),
   reaction chips, section/settings chips and some modal member checkboxes —
   enlarging those hit areas is still pending.
-- **Focus order / focus trap:** the new-chat and notification-preferences
-  dialogs now also close on **Escape** (round 8). They still do not trap Tab
-  focus or restore focus to the trigger after closing; a keyboard walkthrough
-  and focus-trap implementation is pending.
+- **Focus order / focus trap (round 10):** the new-chat and notification-
+  preferences dialogs use `useDialogFocus` — focus moves to the first control on
+  open, Tab / Shift+Tab wrap inside, Escape closes, and focus returns to the
+  opener when the dialog closes. Unit test: `hooks/useDialogFocus.spec.tsx`.
+  Other controls rely on natural Tab order; a full keyboard walkthrough on a
+  device is still recommended.
 - **Screen-reader testing on Android TalkBack / iOS VoiceOver** has not been
   done on a device; only labels/roles were reviewed in code.
 - **Contrast audit** of muted text (`--color-text-muted`) on theme surfaces

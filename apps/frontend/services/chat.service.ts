@@ -404,6 +404,23 @@ export async function updateChatPreferences(
   return apiPatch<ChatPreferences>('/chat/preferences', token, orgId, payload);
 }
 
+export async function getChatRetention(token: string, orgId: string) {
+  return apiGet<{ retentionDays: number | null }>('/chat/retention', token, orgId);
+}
+
+export async function updateChatRetention(
+  token: string,
+  orgId: string,
+  retentionDays: number | null,
+) {
+  return apiPatch<{ retentionDays: number | null }>(
+    '/chat/retention',
+    token,
+    orgId,
+    { retentionDays },
+  );
+}
+
 export async function getChatSections(token: string, orgId: string) {
   return apiGet<{ sections: ChatSection[] }>('/chat/sections', token, orgId);
 }

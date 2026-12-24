@@ -278,3 +278,19 @@ Last verified state at `6438857`:
     (pre-existing gateway only) · backend e2e **64/64** · `pnpm build` 5/5 ✅.
   - Remaining (Layer 9): load test, focus trap/restore, remaining small hit
     areas, device screen-reader/contrast audit, link previews, retention UI.
+
+- **2026-12-24 — Goal round 10: focus trap + retention settings UI**
+  - New `apps/frontend/hooks/useDialogFocus.ts`: on open moves focus to the
+    first control, wraps Tab / Shift+Tab inside the dialog, closes on Escape
+    (latest handler via ref), and restores focus to the opener on close. Used
+    for the new-chat and notification-preferences dialogs (replacing the
+    round-8 Escape-only effect). New test `hooks/useDialogFocus.spec.tsx`.
+  - Retention UI: an OWNER now sees “Keep messages for (all chats)” in the chat
+    details panel (Forever / 30 / 90 / 180 / 365 days) wired to
+    `GET/PATCH /chat/retention`; staff see no selector.
+  - Gates: format ✅ · lint ✅ · all `tsc` ✅ · theme 14/14 + CSS unchanged ✅ ·
+    frontend **570/570** (new hook test) · admin 12/12 ✅ · `pnpm build` 5/5 ✅.
+    Backend unchanged this round — last full run backend unit 1078/1079
+    (pre-existing gateway only) and e2e 64/64.
+  - Remaining (Layer 9): load test, remaining small hit areas, device
+    screen-reader/contrast audit, link previews.

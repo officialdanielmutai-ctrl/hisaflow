@@ -13,6 +13,16 @@ Update this file after every meaningful implementation change.
 
 ## Completed
 
+- **2026-12-24 (goal round 10) — Team Chat focus trap + retention settings UI.**
+  - New `hooks/useDialogFocus.ts` (focus first control, Tab trap, Escape, restore
+    opener) used by the new-chat and notification-preferences dialogs; new
+    `hooks/useDialogFocus.spec.tsx` test.
+  - Owner-only “Keep messages for (all chats)” selector in chat details wired
+    to `GET/PATCH /chat/retention` (Forever/30/90/180/365 days).
+  - Gates: format, lint, all tsc, theme 14/14, frontend 570/570, admin 12/12,
+    build 5/5. Backend untouched this round (last full: unit 1078/1079,
+    e2e 64/64). Remaining Layer 9: load test, remaining small hit areas,
+    device screen-reader/contrast audit, link previews.
 - **2026-12-24 (goal round 9) — Team Chat organisation retention setting.**
   - Additive migration `20261224000500_add_chat_retention` adds
     `chat_retention_settings`. `GET /chat/retention` (any member),

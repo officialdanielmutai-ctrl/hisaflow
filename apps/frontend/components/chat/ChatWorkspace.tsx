@@ -28,6 +28,8 @@ import {
   getChatSections,
   getChatPreferences,
   updateChatPreferences,
+  getChatRetention,
+  updateChatRetention,
   createChatSection,
   addChatSectionChannel,
   removeChatSectionChannel,
@@ -51,6 +53,7 @@ import {
   type ChatPreferences,
 } from '@/services/chat.service';
 import { getStaffMembers, type StaffMember } from '@/services/organizations.service';
+import { useDialogFocus } from '@/hooks/useDialogFocus';
 import { prepareChatImage } from '@/lib/chat-image';
 import { renderChatBody } from '@/lib/chat-format';
 import {
@@ -253,6 +256,7 @@ export default function ChatWorkspace() {
   const [prefsEnd, setPrefsEnd] = useState('');
   const [prefsOff, setPrefsOff] = useState(false);
   const [prefsError, setPrefsError] = useState<string | null>(null);
+  const [retentionDays, setRetentionDays] = useState<number | null>(null);
 
   const [activeId, setActiveId] = useState<string | null>(null);
   const [channel, setChannel] = useState<ChatChannelDetails | null>(null);
@@ -401,6 +405,8 @@ export default function ChatWorkspace() {
         if (!cancelled) setSections(data.sections);
         const prefData = await getChatPreferences(token, orgId);
         if (!cancelled) setPrefs(prefData);
+        const retention = await getChatRetention(token, orgId);
+        if (!cancelled) setRetentionDays(retention.retentionDays);
       } catch {
         // Sections are optional; the chat list still works without them.
       }
@@ -684,17 +690,8 @@ export default function ChatWorkspace() {
     bottomRef.current?.scrollIntoView({ block: 'end' });
   }, [messages, activeId]);
 
-  useEffect(() => {
-    if (!newOpen && !prefsOpen) return;
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') {
-        setNewOpen(false);
-        setPrefsOpen(false);
-      }
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [newOpen, prefsOpen]);
+  const newDialogRef = useDialogFocus(newOpen, () => setNewOpen(false));
+  const prefsDialogRef = useDialogFocus(prefsOpen, () => setPrefsOpen(false));
 
   const filteredChats = useMemo(() => {
     const section = sectionFilter
@@ -1146,6 +1143,20 @@ export default function ChatWorkspace() {
       setPrefsError(null);
     } catch (err) {
       setPrefsError(errorMessage(err));
+    }
+  };
+
+  const changeRetention = async (value: string) => {
+    try {
+      const token = await tokenOrThrow();
+      const saved = await updateChatRetention(
+        token,
+        orgId as string,
+        value === '' ? null : Number(value),
+      );
+      setRetentionDays(saved.retentionDays);
+    } catch (err) {
+      setError(errorMessage(err));
     }
   };
 
@@ -1918,6 +1929,25 @@ export default function ChatWorkspace() {
                       </div>
                     )}
                   </div>
+                  {membership?.role === 'OWNER' && (
+                    <label className="block text-xs font-semibold text-[var(--color-text-secondary)]">
+                      Keep messages for (all chats)
+                      <select
+                        value={retentionDays === null ? '' : String(retentionDays)}
+                        onChange={(event) => void changeRetention(event.target.value)}
+                        className="mt-1 w-full rounded-lg border border-[var(--color-border)] bg-[var(--color-bg-base)] p-2 text-sm"
+                      >
+                        <option value="">Forever</option>
+                        <option value="30">30 days</option>
+                        <option value="90">90 days</option>
+                        <option value="180">180 days</option>
+                        <option value="365">365 days</option>
+                      </select>
+                      <span className="mt-1 block text-[11px] font-normal text-[var(--color-text-muted)]">
+                        Messages older than this are removed automatically.
+                      </span>
+                    </label>
+                  )}
                   {channel.archivedAt && <p className="text-xs text-[var(--color-text-muted)]">This channel is archived.</p>}
                 </div>
               </>
@@ -1929,6 +1959,7 @@ export default function ChatWorkspace() {
       {prefsOpen && (
         <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/40 p-3 sm:items-center">
           <div
+            ref={prefsDialogRef}
             role="dialog"
             aria-modal="true"
             aria-label="Notification preferences"
@@ -2003,7 +2034,7 @@ export default function ChatWorkspace() {
       {/* New chat modal */}
       {newOpen && (
         <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/40 p-3 sm:items-center">
-          <div role="dialog" aria-modal="true" aria-label="New chat" className="w-full max-w-md rounded-2xl border border-[var(--color-border)] bg-[var(--color-bg-surface)] p-4 shadow-2xl">
+          <div ref={newDialogRef} role="dialog" aria-modal="true" aria-label="New chat" className="w-full max-w-md rounded-2xl border border-[var(--color-border)] bg-[var(--color-bg-surface)] p-4 shadow-2xl">
             <div className="mb-3 flex items-center justify-between">
               <h2 className="text-base font-bold">{newMode === 'channel' ? 'New channel' : 'New direct message'}</h2>
               <button type="button" aria-label="Close new chat" onClick={() => setNewOpen(false)} className="flex h-11 w-11 items-center justify-center rounded-full">
