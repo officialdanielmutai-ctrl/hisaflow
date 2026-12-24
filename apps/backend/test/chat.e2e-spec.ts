@@ -997,4 +997,86 @@ describe('Team Chat (e2e, real Postgres)', () => {
       'check generator',
     ]);
   });
+
+  it('stores linked records on a message and shows mention + reaction activity', async () => {
+    await enableChat();
+    const { org, users } = await seedOrg('Activity', ['OWNER', 'STAFF']);
+    const [owner, staff] = users;
+    const created = await createChannel(org.id, owner.id, {
+      name: 'activity-room',
+      memberIds: [staff.id],
+    });
+    const channelId = created.body.id as string;
+    const message = await call(
+      org.id,
+      staff.id,
+      `/chat/channels/${channelId}/messages`,
+      {
+        method: 'POST',
+        body: {
+          body: 'Please check this invoice',
+          mentionUserIds: [owner.id],
+          linkedRecords: [
+            { recordKind: 'invoice', recordId: 'inv_123' },
+            { recordKind: 'invoice', recordId: 'inv_123' },
+          ],
+        },
+      },
+    );
+    expect(message.status).toBe(201);
+    expect(message.body.linkedRecords).toEqual([
+      { recordKind: 'invoice', recordId: 'inv_123' },
+    ]);
+
+    await call(org.id, owner.id, `/chat/messages/${message.body.id}/reactions`, {
+      method: 'POST',
+      body: { emoji: '👍' },
+    });
+
+    const ownerActivity = await call(org.id, owner.id, '/chat/activity');
+    expect(ownerActivity.status).toBe(200);
+    expect(
+      ownerActivity.body.mentions.some(
+        (item: { messageId: string }) => item.messageId === message.body.id,
+      ),
+    ).toBe(true);
+    expect(
+      ownerActivity.body.mentions.find(
+        (item: { messageId: string }) => item.messageId === message.body.id,
+      ),
+    ).toMatchObject({ authorName: staff.name, channelName: 'activity-room' });
+
+    const staffActivity = await call(org.id, staff.id, '/chat/activity');
+    expect(
+      staffActivity.body.reactions.some(
+        (item: { messageId: string; emoji: string; reactedByUserId: string }) =>
+          item.messageId === message.body.id &&
+          item.emoji === '👍' &&
+          item.reactedByUserId === owner.id,
+      ),
+    ).toBe(true);
+  });
+
+  it('rate-limits a user after 30 messages in a minute', async () => {
+    await enableChat();
+    const { org, users } = await seedOrg('RateLimit', ['OWNER', 'STAFF']);
+    const [owner, staff] = users;
+    const created = await createChannel(org.id, owner.id, {
+      name: 'rate-room',
+      memberIds: [staff.id],
+    });
+    const channelId = created.body.id as string;
+    let lastStatus = 0;
+    for (let i = 0; i < 31; i++) {
+      const result = await call(
+        org.id,
+        staff.id,
+        `/chat/channels/${channelId}/messages`,
+        { method: 'POST', body: { body: `message ${i}` } },
+      );
+      lastStatus = result.status;
+      if (i < 30) expect(result.status).toBe(201);
+    }
+    expect(lastStatus).toBe(429);
+  });
 });

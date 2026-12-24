@@ -3,13 +3,16 @@ import {
   IsArray,
   IsBoolean,
   IsEnum,
+  IsIn,
   IsInt,
   IsOptional,
   IsString,
   MaxLength,
   Min,
   MinLength,
+  ValidateNested,
 } from 'class-validator';
+import { Type } from 'class-transformer';
 import { ChatNotificationLevel, ChatVisibility } from '@prisma/client';
 
 export class CreateChatChannelDto {
@@ -39,6 +42,15 @@ export class CreateChatDmDto {
   @ArrayMaxSize(14)
   @IsString({ each: true })
   userIds!: string[];
+}
+
+export class ChatLinkedRecordInputDto {
+  @IsIn(['product', 'invoice', 'booking', 'note', 'subscriber', 'guest', 'student'])
+  recordKind!: string;
+
+  @IsString()
+  @MaxLength(100)
+  recordId!: string;
 }
 
 export class SendChatMessageDto {
@@ -75,6 +87,13 @@ export class SendChatMessageDto {
   @ArrayMaxSize(4)
   @IsString({ each: true })
   attachmentIds?: string[];
+
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(10)
+  @ValidateNested({ each: true })
+  @Type(() => ChatLinkedRecordInputDto)
+  linkedRecords?: ChatLinkedRecordInputDto[];
 }
 
 export class EditChatMessageDto {

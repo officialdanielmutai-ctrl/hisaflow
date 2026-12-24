@@ -186,6 +186,7 @@ export async function sendChatMessage(
     mentionUserIds?: string[];
     mentionsChannel?: boolean;
     attachmentIds?: string[];
+    linkedRecords?: Array<{ recordKind: string; recordId: string }>;
   },
 ) {
   return apiPost<ChatMessageView>(`/chat/channels/${channelId}/messages`, token, orgId, payload);
@@ -352,6 +353,30 @@ export async function createChatNoteFromMessage(
     orgId,
     {},
   );
+}
+
+export interface ChatActivityItem {
+  messageId: string;
+  channelId: string;
+  channelName: string | null;
+  channelType: ChatChannelType;
+  seq: number;
+  body: string;
+  authorId: string | null;
+  authorName: string | null;
+  createdAt: string;
+  emoji?: string;
+  reactedByUserId?: string;
+  reactedByName?: string | null;
+}
+
+export interface ChatActivityResponse {
+  mentions: ChatActivityItem[];
+  reactions: ChatActivityItem[];
+}
+
+export async function getChatActivity(token: string, orgId: string) {
+  return apiGet<ChatActivityResponse>('/chat/activity', token, orgId);
 }
 
 export function getChatStreamUrl(sinceId: number) {

@@ -1,6 +1,8 @@
 import {
   BadRequestException,
   ForbiddenException,
+  HttpException,
+  HttpStatus,
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
@@ -68,6 +70,9 @@ export interface ChatMessageView {
 
 @Injectable()
 export class ChatService {
+  /** In-memory send windows: 30 messages/min/user, 120/min/organisation. */
+  private readonly sendRate = new Map<string, number[]>();
+
   constructor(
     private readonly prisma: PrismaService,
     private readonly realtime: ChatRealtimeService,
@@ -1083,6 +1088,108 @@ export class ChatService {
   }
 
   /**
+   * Layer 7 — activity feed: unread isn't required here, this lists the latest
+   * mentions of the caller and reactions other people left on the caller's
+   * messages, limited to chats the caller still belongs to.
+   */
+  async getActivity(organizationId: string, userId: string, limit = 20) {
+    const memberships = await this.prisma.db.chatMember.findMany({
+      where: { organizationId, userId },
+      select: { channelId: true, channel: { select: { id: true, name: true, type: true } } },
+    });
+    const allowed = memberships.map((member) => member.channelId);
+    if (allowed.length === 0) return { mentions: [], reactions: [] };
+    const channelInfo = new Map(memberships.map((member) => [member.channelId, member.channel]));
+    const take = Math.min(Math.max(1, limit), 50);
+    const messageSelect = {
+      id: true,
+      channelId: true,
+      seq: true,
+      body: true,
+      authorId: true,
+      createdAt: true,
+    } as const;
+    const [mentions, reactions] = await Promise.all([
+      this.prisma.db.chatMention.findMany({
+        where: {
+          organizationId,
+          userId,
+          message: { channelId: { in: allowed }, deletedAt: null },
+        },
+        orderBy: { createdAt: 'desc' },
+        take,
+        include: { message: { select: messageSelect } },
+      }),
+      this.prisma.db.chatReaction.findMany({
+        where: {
+          organizationId,
+          userId: { not: userId },
+          message: { channelId: { in: allowed }, deletedAt: null, authorId: userId },
+        },
+        orderBy: { createdAt: 'desc' },
+        take,
+        include: { message: { select: messageSelect } },
+      }),
+    ]);
+    const userIds = new Set<string>();
+    for (const mention of mentions) if (mention.message.authorId) userIds.add(mention.message.authorId);
+    for (const reaction of reactions) userIds.add(reaction.userId);
+    const users = userIds.size
+      ? await this.prisma.db.user.findMany({
+          where: { id: { in: [...userIds] } },
+          select: { id: true, name: true },
+        })
+      : [];
+    const names = new Map(users.map((user) => [user.id, user.name]));
+    const shape = (message: {
+      id: string;
+      channelId: string;
+      seq: number;
+      body: string;
+      authorId: string | null;
+      createdAt: Date;
+    }) => ({
+      messageId: message.id,
+      channelId: message.channelId,
+      channelName: channelInfo.get(message.channelId)?.name ?? null,
+      channelType: channelInfo.get(message.channelId)?.type ?? 'CHANNEL',
+      seq: message.seq,
+      body: message.body.slice(0, 200),
+      authorId: message.authorId,
+      authorName: message.authorId ? (names.get(message.authorId) ?? null) : null,
+    });
+    return {
+      mentions: mentions.map((mention) => ({
+        ...shape(mention.message),
+        createdAt: mention.createdAt,
+      })),
+      reactions: reactions.map((reaction) => ({
+        ...shape(reaction.message),
+        emoji: reaction.emoji,
+        reactedByUserId: reaction.userId,
+        reactedByName: names.get(reaction.userId) ?? null,
+        createdAt: reaction.createdAt,
+      })),
+    };
+  }
+
+  /** Sliding 60-second window; returns true when this hit exceeds the limit. */
+  private hitSendRateLimit(key: string, limit: number): boolean {
+    const now = Date.now();
+    const recent = (this.sendRate.get(key) ?? []).filter((at) => now - at < 60_000);
+    recent.push(now);
+    this.sendRate.set(key, recent);
+    if (this.sendRate.size > 5000) {
+      for (const [entryKey, window] of this.sendRate) {
+        if (window.length === 0 || now - window[window.length - 1] > 120_000) {
+          this.sendRate.delete(entryKey);
+        }
+      }
+    }
+    return recent.length > limit;
+  }
+
+  /**
    * Layer 8 — turn a chat message (or a thread reply) into a Note. The note
    * carries the message body, the author/channel context and any list lines
    * as a checklist. The original message stays untouched; the event records
@@ -1174,6 +1281,15 @@ export class ChatService {
       }
     }
 
+    const userLimited = this.hitSendRateLimit(`user:${organizationId}:${userId}`, 30);
+    const orgLimited = this.hitSendRateLimit(`org:${organizationId}`, 120);
+    if (userLimited || orgLimited) {
+      throw new HttpException(
+        'You are sending messages too quickly. Please slow down for a minute.',
+        HttpStatus.TOO_MANY_REQUESTS,
+      );
+    }
+
     let rootId: string | null = null;
     let rootAuthorId: string | null = null;
     if (dto.threadRootId) {
@@ -1256,6 +1372,27 @@ export class ChatService {
             'One or more attachments are not available',
           );
         }
+      }
+
+      const linkedRecords = [
+        ...new Map(
+          (dto.linkedRecords ?? [])
+            .filter((link) => link && link.recordKind && link.recordId)
+            .map((link) => [
+              `${link.recordKind}:${link.recordId.trim()}`,
+              { recordKind: link.recordKind, recordId: link.recordId.trim() },
+            ]),
+        ).values(),
+      ].slice(0, 10);
+      if (linkedRecords.length > 0) {
+        await tx.chatLinkedRecord.createMany({
+          data: linkedRecords.map((link) => ({
+            organizationId,
+            messageId: created.id,
+            recordKind: link.recordKind,
+            recordId: link.recordId,
+          })),
+        });
       }
 
       if (rootId) {

@@ -135,6 +135,21 @@ export class ChatController {
   }
 
   @Roles(...ANY_ROLE)
+  @Get('activity')
+  activity(
+    @OrgContext() orgId: string,
+    @CurrentUser() user: { id: string },
+    @Query('limit') limit?: string,
+  ) {
+    const parsed = Number(limit);
+    return this.chat.getActivity(
+      orgId,
+      user.id,
+      Number.isFinite(parsed) && parsed > 0 ? Math.floor(parsed) : 20,
+    );
+  }
+
+  @Roles(...ANY_ROLE)
   @Post('channels/:id/typing')
   typing(
     @OrgContext() orgId: string,

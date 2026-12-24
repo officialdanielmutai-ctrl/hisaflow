@@ -13,6 +13,21 @@ Update this file after every meaningful implementation change.
 
 ## Completed
 
+- **2026-12-24 (goal round 2) — Team Chat activity feed, linked record cards,
+  channel templates, send rate limit, hardening doc.** Docs updated:
+  `docs/chat/PROGRESS.md`, `docs/chat/HARDENING.md`.
+  - L7: `GET /chat/activity` (caller's mentions + reactions on their messages,
+    scoped to chats they still belong to) and a chat-list Activity panel.
+  - L8: `linkedRecords` (deduped, ≤10) on send → `ChatLinkedRecord` → record
+    chips in messages (product→inventory, invoice→finance, booking→bookings,
+    note→notes, subscriber/guest/student); composer link prompt; business-type
+    suggested channel templates in the new-channel modal. #alerts still pending.
+  - L9 partial: sliding 60 s send window — 30/user and 120/org → HTTP 429;
+    hardening doc records attachment authz, tenant isolation, privacy limits,
+    rollout procedure and remaining load-test/export/a11y gaps.
+  - Gates: format, lint, all tsc, theme 14/14, frontend 565/565, admin 12/12,
+    backend unit 1074/1075 (pre-existing gateway only), e2e 58/58 (chat 16),
+    build 5/5.
 - **2026-12-24 (goal round 1) — Team Chat Layers 6–8 (attachments, search,
   message→Note).** Same branch history, docs `docs/chat/PROGRESS.md` updated.
   - L6: image upload → Postgres bytea (`ChatAttachment`/`ChatAttachmentBlob`),

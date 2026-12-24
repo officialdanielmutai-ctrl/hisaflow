@@ -24,6 +24,7 @@ import {
   listPublicChatChannels,
   markChatRead,
   createChatNoteFromMessage,
+  getChatActivity,
   searchChatMessages,
   sendChatMessage,
   sendChatTyping,
@@ -39,6 +40,7 @@ import {
   type ChatSummary,
   type ChatNotificationLevel,
   type ChatSearchResult,
+  type ChatActivityResponse,
 } from '@/services/chat.service';
 import { getStaffMembers, type StaffMember } from '@/services/organizations.service';
 import { prepareChatImage } from '@/lib/chat-image';
@@ -51,6 +53,7 @@ import {
   FileText,
   Hash,
   ImagePlus,
+  Link2,
   Lock,
   MessagesSquare,
   MoreVertical,
@@ -66,6 +69,34 @@ import {
 
 const QUICK_REACTIONS = ['👍', '❤️', '😂', '✅'];
 const PAGE = 30;
+const RECORD_LABELS: Record<string, string> = {
+  product: 'Product',
+  invoice: 'Invoice',
+  booking: 'Booking',
+  note: 'Note',
+  subscriber: 'Subscriber',
+  guest: 'Guest',
+  student: 'Student',
+};
+const RECORD_PATHS: Record<string, string> = {
+  product: '/inventory',
+  invoice: '/finance',
+  booking: '/bookings',
+  note: '/notes',
+  subscriber: '/subscribers',
+  guest: '/guests',
+  student: '/students',
+};
+const CHANNEL_TEMPLATES: Record<string, string[]> = {
+  GUEST_HOUSE: ['front-desk', 'housekeeping'],
+  SCHOOL: ['staffroom'],
+  RESTAURANT: ['kitchen', 'floor'],
+  ISP: ['support', 'field-team'],
+  CHEMIST: ['counter', 'stock'],
+  DUKA: ['stock', 'shift'],
+  MINI_MART: ['stock', 'shift'],
+  WHOLESALER: ['orders', 'stock'],
+};
 
 interface OutboxItem {
   clientMessageId: string;
@@ -184,6 +215,11 @@ export default function ChatWorkspace() {
   const [searchResults, setSearchResults] = useState<ChatSearchResult[]>([]);
   const [searching, setSearching] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
+  const [activityOpen, setActivityOpen] = useState(false);
+  const [activity, setActivity] = useState<ChatActivityResponse>({
+    mentions: [],
+    reactions: [],
+  });
 
   const [activeId, setActiveId] = useState<string | null>(null);
   const [channel, setChannel] = useState<ChatChannelDetails | null>(null);
@@ -212,6 +248,9 @@ export default function ChatWorkspace() {
   const [outbox, setOutbox] = useState<OutboxItem[]>([]);
   const [pendingAttachments, setPendingAttachments] = useState<
     Array<{ id: string; fileName: string; mimeType: string; size: number }>
+  >([]);
+  const [pendingLinks, setPendingLinks] = useState<
+    Array<{ recordKind: string; recordId: string }>
   >([]);
   const [uploading, setUploading] = useState(false);
   const [newOpen, setNewOpen] = useState(false);
@@ -282,6 +321,7 @@ export default function ChatWorkspace() {
   }, [orgId, availability?.enabled, tokenOrThrow]);
 
   const searchMode = searchQuery.trim().length >= 2;
+  const hideList = searchMode || activityOpen;
 
   useEffect(() => {
     const query = searchQuery.trim();
@@ -346,6 +386,8 @@ export default function ChatWorkspace() {
       setEditingId(null);
       setMentionIds([]);
       setPendingAttachments([]);
+      setPendingLinks([]);
+      setActivityOpen(false);
       setMentionPicker(false);
       setLoadingMessages(true);
       try {
@@ -608,6 +650,7 @@ export default function ChatWorkspace() {
     const token = await tokenOrThrow();
     const mentions = threadRootId ? [] : mentionIds;
     const attachmentIds = threadRootId ? [] : pendingAttachments.map((item) => item.id);
+    const linkedRecords = threadRootId ? [] : pendingLinks;
     const optimisticAttachments = threadRootId
       ? []
       : pendingAttachments.map((item) => ({ ...item, width: null, height: null }));
@@ -631,7 +674,7 @@ export default function ChatWorkspace() {
       mentionUserIds: mentions,
       reactions: [],
       attachments: optimisticAttachments,
-      linkedRecords: [],
+      linkedRecords,
       savedByMe: false,
       pinned: false,
       editedAt: null,
@@ -652,10 +695,12 @@ export default function ChatWorkspace() {
         ...(threadRootId ? { threadRootId, alsoSendToChannel: threadAlso } : {}),
         ...(mentions.length ? { mentionUserIds: mentions } : {}),
         ...(attachmentIds.length ? { attachmentIds } : {}),
+        ...(linkedRecords.length ? { linkedRecords } : {}),
       });
       if (!threadRootId) {
         setMessages((current) => current.map((msg) => (msg.id === optimistic.id ? saved : msg)));
         setPendingAttachments([]);
+        setPendingLinks([]);
       } else {
         setThreadReplies((current) => [...current, saved]);
         setThreadRoot((root) => (root ? { ...root, replyCount: root.replyCount + 1 } : root));
@@ -782,6 +827,40 @@ export default function ChatWorkspace() {
       const note = await createChatNoteFromMessage(token, orgId as string, messageId);
       setNotice(`Saved to Notes: ${note.title}`);
       setTimeout(() => setNotice(null), 4000);
+    } catch (err) {
+      setError(errorMessage(err));
+    }
+  };
+
+  const addLinkRecord = () => {
+    const kind = window.prompt(
+      'Link a record — kind (product, invoice, booking, note):',
+      'product',
+    );
+    if (!kind) return;
+    const cleanKind = kind.trim().toLowerCase();
+    if (!RECORD_LABELS[cleanKind]) {
+      setError('Unknown record kind');
+      return;
+    }
+    const recordId = window.prompt('Record ID');
+    if (!recordId?.trim()) return;
+    setPendingLinks((current) => [
+      ...current.filter(
+        (link) =>
+          !(link.recordKind === cleanKind && link.recordId === recordId.trim()),
+      ),
+      { recordKind: cleanKind, recordId: recordId.trim() },
+    ]);
+  };
+
+  const openActivity = async () => {
+    setActivityOpen((open) => !open);
+    setSearchQuery('');
+    try {
+      const token = await tokenOrThrow();
+      const data = await getChatActivity(token, orgId as string);
+      setActivity(data);
     } catch (err) {
       setError(errorMessage(err));
     }
@@ -1075,6 +1154,20 @@ export default function ChatWorkspace() {
               ))}
             </div>
           )}
+          {!deleted && message.linkedRecords.length > 0 && (
+            <div className="mt-1 flex flex-wrap gap-1 text-xs">
+              {message.linkedRecords.map((record) => (
+                <Link
+                  key={`${record.recordKind}:${record.recordId}`}
+                  href={RECORD_PATHS[record.recordKind] ?? '/dashboard'}
+                  className="inline-flex items-center gap-1 rounded-lg border border-[var(--color-border)] bg-[var(--color-bg-surface)] px-2 py-1 text-[11px] font-semibold text-[var(--color-text-secondary)] hover:border-[var(--color-accent)]"
+                >
+                  <Link2 size={11} aria-hidden="true" />
+                  {RECORD_LABELS[record.recordKind] ?? 'Record'}
+                </Link>
+              ))}
+            </div>
+          )}
           {!deleted && !editingId && (
             <div className={`mt-1 flex flex-wrap items-center gap-1 text-[11px] text-[var(--color-text-muted)] ${mine ? 'justify-end' : ''}`}>
               {!inThread && (
@@ -1127,6 +1220,15 @@ export default function ChatWorkspace() {
             </p>
           </div>
           <div className="flex gap-1">
+            <button
+              type="button"
+              onClick={() => void openActivity()}
+              aria-label="Activity feed"
+              aria-pressed={activityOpen}
+              className="flex h-10 w-10 items-center justify-center rounded-full bg-[var(--color-bg-base)]"
+            >
+              <Bell size={16} />
+            </button>
             <button type="button" onClick={() => void openNewChat('channel')} aria-label="New channel" className="flex h-10 w-10 items-center justify-center rounded-full bg-[var(--color-bg-base)]">
               <Hash size={16} />
             </button>
@@ -1165,6 +1267,68 @@ export default function ChatWorkspace() {
           </div>
         )}
         <div className="min-h-0 flex-1 overflow-y-auto px-2 pb-2">
+          {activityOpen && (
+            <div className="space-y-3 p-1">
+              <div>
+                <p className="px-1 pb-1 text-xs font-semibold text-[var(--color-text-secondary)]">
+                  Recent mentions
+                </p>
+                {activity.mentions.length === 0 && (
+                  <p className="px-1 text-xs text-[var(--color-text-muted)]">
+                    No mentions yet.
+                  </p>
+                )}
+                {activity.mentions.map((item) => (
+                  <button
+                    key={`mention-${item.messageId}`}
+                    type="button"
+                    onClick={() => {
+                      setActivityOpen(false);
+                      void openChat(item.channelId);
+                    }}
+                    className="block w-full rounded-lg p-2 text-left hover:bg-[var(--color-bg-base)]"
+                  >
+                    <span className="block text-[11px] font-semibold text-[var(--color-text-secondary)]">
+                      {item.channelType === 'CHANNEL'
+                        ? `#${item.channelName ?? 'channel'}`
+                        : 'Direct message'}{' '}
+                      · {item.authorName ?? 'Teammate'}
+                    </span>
+                    <span className="block truncate text-xs">{item.body}</span>
+                  </button>
+                ))}
+              </div>
+              <div>
+                <p className="px-1 pb-1 text-xs font-semibold text-[var(--color-text-secondary)]">
+                  Reactions on your messages
+                </p>
+                {activity.reactions.length === 0 && (
+                  <p className="px-1 text-xs text-[var(--color-text-muted)]">
+                    No reactions yet.
+                  </p>
+                )}
+                {activity.reactions.map((item) => (
+                  <button
+                    key={`reaction-${item.messageId}-${item.reactedByUserId}-${item.emoji}`}
+                    type="button"
+                    onClick={() => {
+                      setActivityOpen(false);
+                      void openChat(item.channelId);
+                    }}
+                    className="block w-full rounded-lg p-2 text-left hover:bg-[var(--color-bg-base)]"
+                  >
+                    <span className="block text-[11px] font-semibold text-[var(--color-text-secondary)]">
+                      {item.emoji} {item.reactedByName ?? 'Someone'} ·{' '}
+                      {item.channelType === 'CHANNEL'
+                        ? `#${item.channelName ?? 'channel'}`
+                        : 'Direct message'}
+                    </span>
+                    <span className="block truncate text-xs">{item.body}</span>
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
           {searchMode && (
             <div className="space-y-1 p-1">
               {searching && (
@@ -1199,7 +1363,7 @@ export default function ChatWorkspace() {
               ))}
             </div>
           )}
-          <div className={searchMode ? 'hidden' : ''}>
+          <div className={hideList ? 'hidden' : ''}>
           {chatsLoading && <div className="p-4 text-sm text-[var(--color-text-muted)]">Loading chats…</div>}
           {!chatsLoading && filteredChats.length === 0 && (
             <p className="p-4 text-sm text-[var(--color-text-muted)]">No chats here yet.</p>
@@ -1369,6 +1533,35 @@ export default function ChatWorkspace() {
               {uploading && (
                 <p className="mb-1 text-[11px] text-[var(--color-text-muted)]">Uploading image…</p>
               )}
+              {pendingLinks.length > 0 && (
+                <div className="mb-1 flex flex-wrap gap-1">
+                  {pendingLinks.map((link) => (
+                    <span
+                      key={`${link.recordKind}:${link.recordId}`}
+                      className="inline-flex items-center gap-1 rounded-lg border border-[var(--color-border)] px-2 py-1 text-xs"
+                    >
+                      {RECORD_LABELS[link.recordKind] ?? 'Record'}
+                      <button
+                        type="button"
+                        aria-label={`Remove linked ${link.recordKind}`}
+                        onClick={() =>
+                          setPendingLinks((current) =>
+                            current.filter(
+                              (item) =>
+                                !(
+                                  item.recordKind === link.recordKind &&
+                                  item.recordId === link.recordId
+                                ),
+                            ),
+                          )
+                        }
+                      >
+                        <X size={12} />
+                      </button>
+                    </span>
+                  ))}
+                </div>
+              )}
               <div className="flex items-end gap-1">
                 <button type="button" aria-label="Mention someone" onClick={() => setMentionPicker((open) => !open)} className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[var(--color-bg-base)] text-sm font-bold">
                   @
@@ -1390,6 +1583,14 @@ export default function ChatWorkspace() {
                   className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[var(--color-bg-base)] disabled:opacity-40"
                 >
                   <ImagePlus size={16} />
+                </button>
+                <button
+                  type="button"
+                  aria-label="Link a record"
+                  onClick={addLinkRecord}
+                  className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[var(--color-bg-base)]"
+                >
+                  <Link2 size={16} />
                 </button>
                 <textarea
                   value={draft}
@@ -1558,6 +1759,25 @@ export default function ChatWorkspace() {
                   <input type="checkbox" checked={newPrivate} onChange={(event) => setNewPrivate(event.target.checked)} />
                   Private channel (invite only)
                 </label>
+                {(CHANNEL_TEMPLATES[membership?.organization.businessType ?? ''] ?? []).length > 0 && (
+                  <div>
+                    <p className="text-[11px] text-[var(--color-text-muted)]">
+                      Suggested for your business
+                    </p>
+                    <div className="mt-1 flex flex-wrap gap-1">
+                      {(CHANNEL_TEMPLATES[membership?.organization.businessType ?? ''] ?? []).map((name) => (
+                        <button
+                          key={name}
+                          type="button"
+                          onClick={() => setNewName(name)}
+                          className="rounded-full border border-[var(--color-border)] px-2 py-0.5 text-xs"
+                        >
+                          #{name}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
               </div>
             )}
             <div className="mt-3 max-h-48 space-y-1 overflow-y-auto">
