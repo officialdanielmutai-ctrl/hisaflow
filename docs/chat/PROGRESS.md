@@ -245,3 +245,17 @@ Last verified state at `6438857`:
     (pre-existing gateway only) · backend e2e **63/63** · `pnpm build` 5/5 ✅.
   - Remaining (Layer 9 only): load test, org retention setting, touch-target
     enlargement + focus trap, device screen-reader/contrast audit, link previews.
+
+- **2026-12-24 — Goal round 8: 44 px primary controls + modal Escape handling**
+  - Primary chat controls enlarged from 36–40 px to `h-11 w-11` (44 px): header
+    activity/new channel/new DM, back, chat details, composer
+    mention/attach/link/send, thread close/send, details close, modal closes.
+  - New-chat and notification-preferences dialogs now close on Escape (in
+    addition to their close buttons); focus trap/restore still pending.
+  - `docs/chat/ACCESSIBILITY.md` updated with what is now 44 px and the
+    remaining small hit areas (message action bar, reaction chips, small chips).
+  - Gates: format/lint/typechecks ✅ · theme 14/14 · frontend 569/569 · admin
+    12/12 · backend unit 1078/1079 (pre-existing gateway only) · backend e2e
+    63/63 · `pnpm build` 5/5 ✅.
+  - Remaining (Layer 9): load test, org retention setting, focus trap/restore,
+    remaining small hit areas, device screen-reader/contrast audit, link previews.

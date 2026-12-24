@@ -31,12 +31,16 @@ screen-reader audit still needs to cover._
 
 ## Still to do
 
-- **Touch-target measurement:** several icon buttons are `h-9/h-10` (36–40 px)
-  rather than the framework's 44 px minimum. Main composer controls were
-  reviewed; a systematic pass enlarging them to ≥44 px is pending.
-- **Focus order / focus trap:** modals do not trap focus or restore focus to the
-  trigger after closing (the browser default order is used). Needs a keyboard
-  walkthrough and a focus-trap implementation.
+- **Touch targets (round 8):** the primary chat controls are now `h-11 w-11`
+  = 44 px — header activity/new channel/new DM, back, chat details, composer
+  mention/attach/link/send, thread close/send, details close, modal closes.
+  Still small: the per-message action bar (12 px icons with tiny padding),
+  reaction chips, section/settings chips and some modal member checkboxes —
+  enlarging those hit areas is still pending.
+- **Focus order / focus trap:** the new-chat and notification-preferences
+  dialogs now also close on **Escape** (round 8). They still do not trap Tab
+  focus or restore focus to the trigger after closing; a keyboard walkthrough
+  and focus-trap implementation is pending.
 - **Screen-reader testing on Android TalkBack / iOS VoiceOver** has not been
   done on a device; only labels/roles were reviewed in code.
 - **Contrast audit** of muted text (`--color-text-muted`) on theme surfaces

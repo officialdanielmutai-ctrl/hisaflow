@@ -13,6 +13,17 @@ Update this file after every meaningful implementation change.
 
 ## Completed
 
+- **2026-12-24 (goal round 8) — Team Chat accessibility tweaks:** primary chat
+  controls enlarged to 44 px (`h-11 w-11`: header activity/new channel/new DM,
+  back, details, composer mention/attach/link/send, thread close/send, details
+  close, modal closes); new-chat and notification-preferences dialogs close on
+  Escape. `docs/chat/ACCESSIBILITY.md` updated (remaining: message action-bar /
+  reaction-chip hit areas, focus trap & focus restore, device SR/contrast audit).
+  Gates: format, lint, all typechecks, theme 14/14, frontend 569/569, admin
+  12/12, build 5/5 (backend untouched this round; last full run 1078/1079 unit,
+  63/63 e2e).
+  - Remaining Layer 9: load test, org retention setting, focus trap/restore,
+    remaining small hit areas, device screen-reader/contrast audit, link previews.
 - **2026-12-24 (goal round 7) — Team Chat shared Postgres rate limiter +
   accessibility pass.**
   - Additive migration `20261224000400_add_chat_rate_counters` adds

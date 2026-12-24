@@ -684,6 +684,18 @@ export default function ChatWorkspace() {
     bottomRef.current?.scrollIntoView({ block: 'end' });
   }, [messages, activeId]);
 
+  useEffect(() => {
+    if (!newOpen && !prefsOpen) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setNewOpen(false);
+        setPrefsOpen(false);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [newOpen, prefsOpen]);
+
   const filteredChats = useMemo(() => {
     const section = sectionFilter
       ? sections.find((entry) => entry.id === sectionFilter)
@@ -1337,14 +1349,14 @@ export default function ChatWorkspace() {
               onClick={() => void openActivity()}
               aria-label="Activity feed"
               aria-pressed={activityOpen}
-              className="flex h-10 w-10 items-center justify-center rounded-full bg-[var(--color-bg-base)]"
+              className="flex h-11 w-11 items-center justify-center rounded-full bg-[var(--color-bg-base)]"
             >
               <Bell size={16} />
             </button>
-            <button type="button" onClick={() => void openNewChat('channel')} aria-label="New channel" className="flex h-10 w-10 items-center justify-center rounded-full bg-[var(--color-bg-base)]">
+            <button type="button" onClick={() => void openNewChat('channel')} aria-label="New channel" className="flex h-11 w-11 items-center justify-center rounded-full bg-[var(--color-bg-base)]">
               <Hash size={16} />
             </button>
-            <button type="button" onClick={() => void openNewChat('dm')} aria-label="New direct message" className="flex h-10 w-10 items-center justify-center rounded-full bg-[var(--color-bg-base)]">
+            <button type="button" onClick={() => void openNewChat('dm')} aria-label="New direct message" className="flex h-11 w-11 items-center justify-center rounded-full bg-[var(--color-bg-base)]">
               <UserPlus size={16} />
             </button>
           </div>
@@ -1566,7 +1578,7 @@ export default function ChatWorkspace() {
         ) : (
           <>
             <header className="flex items-center gap-2 border-b border-[var(--color-border)] p-3">
-              <button type="button" aria-label="Back to chats" onClick={() => setActiveId(null)} className="flex h-9 w-9 items-center justify-center rounded-full hover:bg-[var(--color-bg-base)] lg:hidden">
+              <button type="button" aria-label="Back to chats" onClick={() => setActiveId(null)} className="flex h-11 w-11 items-center justify-center rounded-full hover:bg-[var(--color-bg-base)] lg:hidden">
                 <ArrowLeft size={18} />
               </button>
               <div className="min-w-0 flex-1">
@@ -1579,7 +1591,7 @@ export default function ChatWorkspace() {
                   {typingText(typing, me) || channel?.topic || (channel ? `${channel.members.length} member${channel.members.length === 1 ? '' : 's'}` : '')}
                 </p>
               </div>
-              <button type="button" aria-label="Chat details" onClick={() => { setDetailsOpen((open) => !open); setThreadRoot(null); }} className="flex h-9 w-9 items-center justify-center rounded-full hover:bg-[var(--color-bg-base)]">
+              <button type="button" aria-label="Chat details" onClick={() => { setDetailsOpen((open) => !open); setThreadRoot(null); }} className="flex h-11 w-11 items-center justify-center rounded-full hover:bg-[var(--color-bg-base)]">
                 <MoreVertical size={18} />
               </button>
             </header>
@@ -1709,7 +1721,7 @@ export default function ChatWorkspace() {
                 </div>
               )}
               <div className="flex items-end gap-1">
-                <button type="button" aria-label="Mention someone" onClick={() => setMentionPicker((open) => !open)} className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[var(--color-bg-base)] text-sm font-bold">
+                <button type="button" aria-label="Mention someone" onClick={() => setMentionPicker((open) => !open)} className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-[var(--color-bg-base)] text-sm font-bold">
                   @
                 </button>
                 <input
@@ -1726,7 +1738,7 @@ export default function ChatWorkspace() {
                   aria-label="Attach photo"
                   disabled={uploading || pendingAttachments.length >= 4}
                   onClick={() => fileInputRef.current?.click()}
-                  className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[var(--color-bg-base)] disabled:opacity-40"
+                  className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-[var(--color-bg-base)] disabled:opacity-40"
                 >
                   <ImagePlus size={16} />
                 </button>
@@ -1734,7 +1746,7 @@ export default function ChatWorkspace() {
                   type="button"
                   aria-label="Link a record"
                   onClick={addLinkRecord}
-                  className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[var(--color-bg-base)]"
+                  className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-[var(--color-bg-base)]"
                 >
                   <Link2 size={16} />
                 </button>
@@ -1757,7 +1769,7 @@ export default function ChatWorkspace() {
                   aria-label="Send message"
                   disabled={!draft.trim() || sending}
                   onClick={() => void send(draft)}
-                  className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[var(--color-accent)] text-white disabled:opacity-40"
+                  className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-[var(--color-accent)] text-white disabled:opacity-40"
                 >
                   <Send size={16} />
                 </button>
@@ -1774,7 +1786,7 @@ export default function ChatWorkspace() {
             <>
               <header className="flex items-center gap-2 border-b border-[var(--color-border)] p-3">
                 <h2 className="flex-1 text-sm font-bold">Thread</h2>
-                <button type="button" aria-label="Close thread" onClick={() => setThreadRoot(null)} className="flex h-9 w-9 items-center justify-center rounded-full hover:bg-[var(--color-bg-base)]">
+                <button type="button" aria-label="Close thread" onClick={() => setThreadRoot(null)} className="flex h-11 w-11 items-center justify-center rounded-full hover:bg-[var(--color-bg-base)]">
                   <X size={16} />
                 </button>
               </header>
@@ -1805,7 +1817,7 @@ export default function ChatWorkspace() {
                     aria-label="Send reply"
                     disabled={!threadDraft.trim()}
                     onClick={() => { void send(threadDraft, threadRoot.id); }}
-                    className="flex h-10 w-10 items-center justify-center rounded-full bg-[var(--color-accent)] text-white disabled:opacity-40"
+                    className="flex h-11 w-11 items-center justify-center rounded-full bg-[var(--color-accent)] text-white disabled:opacity-40"
                   >
                     <Send size={16} />
                   </button>
@@ -1817,7 +1829,7 @@ export default function ChatWorkspace() {
               <>
                 <header className="flex items-center gap-2 border-b border-[var(--color-border)] p-3">
                   <h2 className="flex-1 text-sm font-bold">Chat details</h2>
-                  <button type="button" aria-label="Close details" onClick={() => setDetailsOpen(false)} className="flex h-9 w-9 items-center justify-center rounded-full hover:bg-[var(--color-bg-base)]">
+                  <button type="button" aria-label="Close details" onClick={() => setDetailsOpen(false)} className="flex h-11 w-11 items-center justify-center rounded-full hover:bg-[var(--color-bg-base)]">
                     <X size={16} />
                   </button>
                 </header>
@@ -1928,7 +1940,7 @@ export default function ChatWorkspace() {
                 type="button"
                 aria-label="Close notification preferences"
                 onClick={() => setPrefsOpen(false)}
-                className="flex h-9 w-9 items-center justify-center rounded-full"
+                className="flex h-11 w-11 items-center justify-center rounded-full"
               >
                 <X size={16} />
               </button>
@@ -1994,7 +2006,7 @@ export default function ChatWorkspace() {
           <div role="dialog" aria-modal="true" aria-label="New chat" className="w-full max-w-md rounded-2xl border border-[var(--color-border)] bg-[var(--color-bg-surface)] p-4 shadow-2xl">
             <div className="mb-3 flex items-center justify-between">
               <h2 className="text-base font-bold">{newMode === 'channel' ? 'New channel' : 'New direct message'}</h2>
-              <button type="button" aria-label="Close new chat" onClick={() => setNewOpen(false)} className="flex h-9 w-9 items-center justify-center rounded-full">
+              <button type="button" aria-label="Close new chat" onClick={() => setNewOpen(false)} className="flex h-11 w-11 items-center justify-center rounded-full">
                 <X size={16} />
               </button>
             </div>
