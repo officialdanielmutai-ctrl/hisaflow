@@ -16,7 +16,8 @@
     "format": "prettier --write \"**/*.{ts,tsx,md}\"",
     "format:check": "prettier --check \"packages/theme/**/*.{ts,mjs,json,md}\" \"docs/theme/**/*.md\"",
     "theme:check": "pnpm --filter @hisaflow/theme test && pnpm --filter @hisaflow/theme generate && git diff --exit-code -- apps/frontend/app/theme-tokens.generated.css",
-    "test:e2e": "playwright test --config=e2e/playwright.config.ts"
+    "test:e2e": "playwright test --config=e2e/playwright.config.ts",
+    "chat:load": "node scripts/chat-load.mjs"
   },
   "devDependencies": {
     "@playwright/test": "^1.49.1",

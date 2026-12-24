@@ -13,6 +13,18 @@ Update this file after every meaningful implementation change.
 
 ## Completed
 
+- **2026-12-24 (goal round 11) — Team Chat staging load/delivery-latency probe.**
+  - New `scripts/chat-load.mjs` + root `pnpm chat:load`: opens real fetch SSE
+    stream with Clerk token, sends N REST messages with unique clientMessageIds,
+    reports delivered/lost/duplicates/failedSends/p50/p95/max; non-zero exit on
+    loss. New `docs/chat/LOAD_TEST.md` (env vars, usage, acceptance checklist).
+    `node --check` ✅.
+  - **Not run here**: needs staging API URL + Clerk token + chat channel (not
+    available in this environment). To be run before staged rollout.
+  - Gates: format, lint, all tsc, theme 14/14, frontend 570/570, admin 12/12,
+    build 5/5 (backend untouched; last full unit 1078/1079, e2e 64/64).
+    Remaining Layer 9: run staging load probe, remaining small hit areas,
+    device screen-reader/contrast audit, link previews.
 - **2026-12-24 (goal round 10) — Team Chat focus trap + retention settings UI.**
   - New `hooks/useDialogFocus.ts` (focus first control, Tab trap, Escape, restore
     opener) used by the new-chat and notification-preferences dialogs; new

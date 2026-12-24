@@ -25,9 +25,12 @@ what still needs doing before a public rollout. Chat stays behind the
 
 - **Reconnect/replay covered (100 cycles)** — the chat e2e sends 100 messages and
   after each one replays only from the durable cursor through `/chat/events`,
-  asserting no gap and no duplicate. **Load test not run**: a k6/artillery-style
-  run against a staging instance is still needed for the 95% <1 s delivery
-  target and to measure the 1,000-message scroll budget on a mid-range Android.
+  asserting no gap and no duplicate. **Load probe script added** (`pnpm chat:load`
+  → `scripts/chat-load.mjs`, see `docs/chat/LOAD_TEST.md`): opens the real SSE
+  stream, sends N REST messages and reports delivered/lost/duplicates/p50/p95.
+  **Still not run here** — it needs a staging API URL + Clerk token + chat
+  channel, which this environment does not have. The 1,000-message scroll budget
+  still needs a mid-range Android measurement.
 - **Rate limit counters are now shared** (Postgres `chat_rate_counters`, atomic
   upsert+increment per one-minute bucket) so limits hold across every API
   instance. Limitation left: it is a fixed minute bucket (a burst could pass

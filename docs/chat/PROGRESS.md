@@ -294,3 +294,20 @@ Last verified state at `6438857`:
     (pre-existing gateway only) and e2e 64/64.
   - Remaining (Layer 9): load test, remaining small hit areas, device
     screen-reader/contrast audit, link previews.
+
+- **2026-12-24 — Goal round 11: staging load/delivery-latency probe**
+  - New `scripts/chat-load.mjs` (root `pnpm chat:load`): opens the real fetch
+    SSE stream with the Clerk token + org header, sends N messages over REST
+    with unique clientMessageIds, and measures POST→`message.created` event
+    latency. Prints JSON: messages, delivered, lost, failedSends, duplicates,
+    streamFailure, p50Ms, p95Ms, maxMs; exits non-zero on loss/failed send.
+  - New `docs/chat/LOAD_TEST.md`: how to run against staging, env vars, rate
+    limit tip, acceptance checklist (lost/duplicates 0, p95 under target,
+    reconnect, Android scroll). Syntax-checked with `node --check`.
+  - **Not run**: no staging URL / Clerk token / chat channel exists here; the
+    script is the probe to execute before staged rollout. No other production
+    code changed this round.
+  - Gates: format ✅ · lint ✅ · all `tsc` ✅ · theme 14/14 + CSS unchanged ✅ ·
+    frontend 570/570 · admin 12/12 · `pnpm build` 5/5 ✅ (backend untouched).
+  - Remaining (Layer 9): run the staging load probe, remaining small hit areas,
+    device screen-reader/contrast audit, link previews.
