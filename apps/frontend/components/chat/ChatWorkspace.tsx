@@ -1575,7 +1575,7 @@ export default function ChatWorkspace() {
                   {activeName}
                   {channel?.type === 'CHANNEL' && channel.visibility === 'PRIVATE' && <Lock size={11} className="ml-1 inline" aria-label="Private channel" />}
                 </h2>
-                <p className="truncate text-[11px] text-[var(--color-text-muted)]">
+                <p aria-live="polite" className="truncate text-[11px] text-[var(--color-text-muted)]">
                   {typingText(typing, me) || channel?.topic || (channel ? `${channel.members.length} member${channel.members.length === 1 ? '' : 's'}` : '')}
                 </p>
               </div>
@@ -1600,7 +1600,7 @@ export default function ChatWorkspace() {
                   </button>
                 </div>
               )}
-              <div className="flex flex-col gap-3">
+              <div className="flex flex-col gap-3" role="log" aria-live="polite" aria-relevant="additions">
                 {messages.map((message, index) => {
                   const previous = messages[index - 1];
                   const newDay = !previous || formatDay(previous.createdAt) !== formatDay(message.createdAt);

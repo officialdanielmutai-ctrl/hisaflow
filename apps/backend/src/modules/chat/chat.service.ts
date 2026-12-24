@@ -72,9 +72,6 @@ export interface ChatMessageView {
 
 @Injectable()
 export class ChatService {
-  /** In-memory send windows: 30 messages/min/user, 120/min/organisation. */
-  private readonly sendRate = new Map<string, number[]>();
-
   constructor(
     private readonly prisma: PrismaService,
     private readonly realtime: ChatRealtimeService,
@@ -1303,20 +1300,25 @@ export class ChatService {
     };
   }
 
-  /** Sliding 60-second window; returns true when this hit exceeds the limit. */
-  private hitSendRateLimit(key: string, limit: number): boolean {
-    const now = Date.now();
-    const recent = (this.sendRate.get(key) ?? []).filter((at) => now - at < 60_000);
-    recent.push(now);
-    this.sendRate.set(key, recent);
-    if (this.sendRate.size > 5000) {
-      for (const [entryKey, window] of this.sendRate) {
-        if (window.length === 0 || now - window[window.length - 1] > 120_000) {
-          this.sendRate.delete(entryKey);
-        }
-      }
+  /**
+   * Shared fixed one-minute bucket counter in Postgres — atomic upsert +
+   * increment, so the limits hold across every API instance (replacing the
+   * earlier per-process in-memory window). Returns true when this hit exceeds
+   * the limit. Old buckets are swept on the first hit of a bucket.
+   */
+  private async hitSendRateLimit(key: string, limit: number): Promise<boolean> {
+    const bucket = Math.floor(Date.now() / 60_000);
+    const counter = await this.prisma.db.chatRateCounter.upsert({
+      where: { key_bucket: { key, bucket } },
+      update: { count: { increment: 1 } },
+      create: { key, bucket, count: 1 },
+    });
+    if (counter.count === 1) {
+      void this.prisma.db.chatRateCounter
+        .deleteMany({ where: { bucket: { lt: bucket - 5 } } })
+        .catch(() => undefined);
     }
-    return recent.length > limit;
+    return counter.count > limit;
   }
 
   // ── Custom sidebar sections (Layer 7) ─────────────────────────────────────
@@ -1548,8 +1550,11 @@ export class ChatService {
       }
     }
 
-    const userLimited = this.hitSendRateLimit(`user:${organizationId}:${userId}`, 30);
-    const orgLimited = this.hitSendRateLimit(`org:${organizationId}`, 120);
+    const userLimited = await this.hitSendRateLimit(
+      `user:${organizationId}:${userId}`,
+      30,
+    );
+    const orgLimited = await this.hitSendRateLimit(`org:${organizationId}`, 120);
     if (userLimited || orgLimited) {
       throw new HttpException(
         'You are sending messages too quickly. Please slow down for a minute.',

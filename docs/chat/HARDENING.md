@@ -16,7 +16,7 @@ what still needs doing before a public rollout. Chat stays behind the
 | Scoping of events | SSE `/chat/stream` and `/chat/events` replay only events for channels the caller is in (`channel.created`/`member.added` targeted at the caller included); removed members stop receiving events on the next heartbeat. | `chat-stream.service.ts`; e2e replay |
 | Attachments | JPEG/PNG/WebP only, ≤ 4 MB, max 4 per message; stored as Postgres bytea; served only by `GET /chat/attachments/:id/content` after channel-membership (or uploader-for-unsent) check; `X-Content-Type-Options: nosniff`; `Cache-Control: private`; deleted message attachments are unreadable; sender may link only their own ≤ 1 h old unattached upload. | `uploadAttachment`, `getAttachmentContent`; e2e |
 | Input limits | Body ≤ 4000 chars; attachment ≤ 4 MB / 4 ids × ≤ 4; DM others ≤ 14; mention/invite arrays bounded; emoji ≤ 32; DTO validation is global. Previews are rendered as React text (no `dangerouslySetInnerHTML`). | DTOs, e2e |
-| Rate limiting | Message send: sliding 60 s window, **30/user** and **120/organisation**, returns HTTP 429 with a plain message. In-memory per API instance (documented limitation below). | `hitSendRateLimit`; e2e rate-limit test |
+| Rate limiting | Message send: shared fixed one-minute bucket in Postgres (`chat_rate_counters`), **30/user** and **120/organisation**, returns HTTP 429 with a plain message. Safe across API instances; old buckets are swept opportunistically. | `hitSendRateLimit`; migration `…add_chat_rate_counters`; e2e rate-limit test |
 | Push privacy | DM previews contain no body text; push only for listed notification rules; grouped per chat via `chat-<channelId>` tag; no push when presence says the app is visible. | `dispatchPush` |
 | Idempotency | Retried send with the same `clientMessageId` returns the same message (partial unique index on `(author_id, client_message_id)`). | migration; e2e idempotent send |
 | Audit trail | Durable `ChatEvent` log for message/read/channel/member/pin/reaction/note events; message tombstones keep the original body in DB but never return it through the API; deleted message reactions/attachments are stripped from responses. | `chat.service.ts` |
@@ -28,9 +28,10 @@ what still needs doing before a public rollout. Chat stays behind the
   asserting no gap and no duplicate. **Load test not run**: a k6/artillery-style
   run against a staging instance is still needed for the 95% <1 s delivery
   target and to measure the 1,000-message scroll budget on a mid-range Android.
-- **Rate limit is per-process in-memory.** With multiple API instances the
-  effective limits multiply; move the window to Postgres/Redis before broad
-  rollout (the LISTEN/NOTIFY bus already handles cross-instance events).
+- **Rate limit counters are now shared** (Postgres `chat_rate_counters`, atomic
+  upsert+increment per one-minute bucket) so limits hold across every API
+  instance. Limitation left: it is a fixed minute bucket (a burst could pass
+  ~2× the limit either side of a minute boundary), not a sliding window.
 - **Quiet hours** are enforced for chat push: `ChatUserPreference` stores
   quietStart/quietEnd as minutes since midnight in EAT (cross-midnight windows
   supported; equal bounds = no quiet) and `previewsOff`. `dispatchPush` skips

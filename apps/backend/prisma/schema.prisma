@@ -2395,3 +2395,18 @@ model ChatUserPreference {
   @@unique([organizationId, userId])
   @@map("chat_user_preferences")
 }
+
+/// Shared fixed one-minute rate-limit buckets (Layer 9 hardening). Stored in
+/// Postgres so the 30/min/user and 120/min/org limits hold across every API
+/// instance instead of multiplying per process. Old buckets are cleaned up
+/// opportunistically on first hits.
+model ChatRateCounter {
+  id     String @id @default(cuid())
+  key    String
+  bucket Int
+  count  Int    @default(0)
+
+  @@unique([key, bucket])
+  @@index([bucket])
+  @@map("chat_rate_counters")
+}

@@ -226,3 +226,22 @@ Last verified state at `6438857`:
     `pnpm build` 5/5 ✅.
   - Remaining (Layer 9 only): load test, org retention setting, full
     accessibility audit, per-instance rate limiter, link previews.
+
+- **2026-12-24 — Goal round 7: shared Postgres rate limiter + accessibility pass**
+  - Additive migration `20261224000400_add_chat_rate_counters` adds
+    `chat_rate_counters` (`key`, `bucket` = minute, `count`, unique `(key,bucket)`).
+    `hitSendRateLimit` is now async: atomic upsert + increment per one-minute
+    bucket in Postgres → the 30/min/user and 120/min/org limits hold across every
+    API instance (the in-memory map was removed). Old buckets are swept on the
+    first hit of a bucket. Caveat: fixed bucket, not a sliding window.
+  - Accessibility: new `docs/chat/ACCESSIBILITY.md` records what is done
+    (aria-labels, dialog roles, semantic buttons, unread text, theme tokens,
+    keyboard Enter send) and what remains (44 px touch-target pass, focus trap,
+    device screen-reader testing, contrast audit). Added `role="log"` +
+    `aria-live="polite"` to the message list and `aria-live` to the typing line.
+  - Chat e2e **21/21** (rate-limit test still passes with DB counters); full
+    gates: all `tsc` ✅ · `format:check` ✅ · `lint` ✅ · theme 14/14 + CSS
+    unchanged · frontend 569/569 · admin 12/12 · backend unit **1078/1079**
+    (pre-existing gateway only) · backend e2e **63/63** · `pnpm build` 5/5 ✅.
+  - Remaining (Layer 9 only): load test, org retention setting, touch-target
+    enlargement + focus trap, device screen-reader/contrast audit, link previews.

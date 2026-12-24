@@ -13,6 +13,21 @@ Update this file after every meaningful implementation change.
 
 ## Completed
 
+- **2026-12-24 (goal round 7) — Team Chat shared Postgres rate limiter +
+  accessibility pass.**
+  - Additive migration `20261224000400_add_chat_rate_counters` adds
+    `chat_rate_counters`; `hitSendRateLimit` is now an atomic Postgres
+    upsert+increment per fixed one-minute bucket (30/user, 120/org → 429), safe
+    across API instances; old buckets swept opportunistically. In-memory map
+    removed. Caveat: fixed bucket, not sliding window.
+  - New `docs/chat/ACCESSIBILITY.md` (what is done + what remains: 44px targets,
+    focus trap, device screen-reader/contrast audit). Message list now
+    `role="log"` `aria-live="polite"`; typing line `aria-live="polite"`.
+  - Gates: format/lint/all typechecks ✅, theme 14/14, frontend 569/569,
+    admin 12/12, backend unit 1078/1079 (only pre-existing gateway failure),
+    backend e2e 63/63 (chat 21), build 5/5 ✅.
+  - Remaining Layer 9: load test, org retention setting, touch-target
+    enlargement + focus trap, device screen-reader/contrast audit, link previews.
 - **2026-12-24 (goal round 6) — Team Chat per-user quiet hours + push preview
   preference.**
   - Additive migration `20261224000300_add_chat_preferences` adds
