@@ -25,6 +25,10 @@ import {
   markChatRead,
   createChatNoteFromMessage,
   getChatActivity,
+  getChatSections,
+  createChatSection,
+  addChatSectionChannel,
+  removeChatSectionChannel,
   searchChatMessages,
   sendChatMessage,
   sendChatTyping,
@@ -41,6 +45,7 @@ import {
   type ChatNotificationLevel,
   type ChatSearchResult,
   type ChatActivityResponse,
+  type ChatSection,
 } from '@/services/chat.service';
 import { getStaffMembers, type StaffMember } from '@/services/organizations.service';
 import { prepareChatImage } from '@/lib/chat-image';
@@ -221,6 +226,8 @@ export default function ChatWorkspace() {
     mentions: [],
     reactions: [],
   });
+  const [sections, setSections] = useState<ChatSection[]>([]);
+  const [sectionFilter, setSectionFilter] = useState<string | null>(null);
 
   const [activeId, setActiveId] = useState<string | null>(null);
   const [channel, setChannel] = useState<ChatChannelDetails | null>(null);
@@ -357,6 +364,24 @@ export default function ChatWorkspace() {
       void refreshChats();
     }
   }, [availability?.enabled, availability?.tierAllowed, refreshChats]);
+
+  useEffect(() => {
+    if (!availability?.enabled || !orgId) return;
+    let cancelled = false;
+    void (async () => {
+      try {
+        const token = await getToken();
+        if (!token) return;
+        const data = await getChatSections(token, orgId);
+        if (!cancelled) setSections(data.sections);
+      } catch {
+        // Sections are optional; the chat list still works without them.
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [availability?.enabled, orgId, getToken]);
 
   const loadThread = useCallback(
     async (rootId: string, channelId: string) => {
@@ -633,13 +658,17 @@ export default function ChatWorkspace() {
   }, [messages, activeId]);
 
   const filteredChats = useMemo(() => {
+    const section = sectionFilter
+      ? sections.find((entry) => entry.id === sectionFilter)
+      : null;
     return chats.filter((chat) => {
+      if (section && !section.channelIds.includes(chat.id)) return false;
       if (filter === 'UNREAD') return chat.unreadCount > 0 || chat.mentionCount > 0;
       if (filter === 'DMS') return chat.type !== 'CHANNEL';
       if (filter === 'CHANNELS') return chat.type === 'CHANNEL';
       return true;
     });
-  }, [chats, filter]);
+  }, [chats, filter, sectionFilter, sections]);
 
   const pinnedChats = filteredChats.filter((chat) => chat.pinnedAt);
   const otherChats = filteredChats.filter((chat) => !chat.pinnedAt);
@@ -1026,6 +1055,31 @@ export default function ChatWorkspace() {
     }
   };
 
+  const newSectionFromPrompt = async () => {
+    const name = window.prompt('Name this section (for example: Field team)');
+    if (!name?.trim()) return;
+    try {
+      const token = await tokenOrThrow();
+      const created = await createChatSection(token, orgId as string, name.trim());
+      setSections((current) => [...current, created]);
+      setSectionFilter(created.id);
+    } catch (err) {
+      setError(errorMessage(err));
+    }
+  };
+
+  const toggleSectionChannel = async (section: ChatSection, channelId: string) => {
+    try {
+      const token = await tokenOrThrow();
+      const data = section.channelIds.includes(channelId)
+        ? await removeChatSectionChannel(token, orgId as string, section.id, channelId)
+        : await addChatSectionChannel(token, orgId as string, section.id, channelId);
+      setSections(data.sections);
+    } catch (err) {
+      setError(errorMessage(err));
+    }
+  };
+
   const notifyTyping = () => {
     if (!activeId || Date.now() - lastTypingRef.current < 4000) return;
     lastTypingRef.current = Date.now();
@@ -1251,6 +1305,33 @@ export default function ChatWorkspace() {
               {key === 'ALL' ? 'All' : key === 'UNREAD' ? 'Unread' : key === 'DMS' ? 'DMs' : 'Channels'}
             </button>
           ))}
+        </div>
+        <div className="flex gap-1 overflow-x-auto px-2 pb-1">
+          {sections.map((section) => (
+            <button
+              key={section.id}
+              type="button"
+              aria-pressed={sectionFilter === section.id}
+              onClick={() =>
+                setSectionFilter(sectionFilter === section.id ? null : section.id)
+              }
+              className={`shrink-0 rounded-full border px-2 py-0.5 text-[11px] ${
+                sectionFilter === section.id
+                  ? 'border-[var(--color-accent)] bg-[var(--color-accent)]/10 font-semibold'
+                  : 'border-[var(--color-border)] text-[var(--color-text-secondary)]'
+              }`}
+            >
+              {section.name} {section.channelIds.length}
+            </button>
+          ))}
+          <button
+            type="button"
+            aria-label="New sidebar section"
+            onClick={() => void newSectionFromPrompt()}
+            className="shrink-0 rounded-full border border-dashed border-[var(--color-border)] px-2 py-0.5 text-[11px] text-[var(--color-text-muted)]"
+          >
+            + Section
+          </button>
         </div>
         <div className="px-2 pb-2">
           <input
@@ -1729,6 +1810,37 @@ export default function ChatWorkspace() {
                         </li>
                       ))}
                     </ul>
+                  </div>
+                  <div>
+                    <p className="mb-1 text-xs font-semibold text-[var(--color-text-secondary)]">
+                      Sidebar sections
+                    </p>
+                    {sections.length === 0 ? (
+                      <p className="text-[11px] text-[var(--color-text-muted)]">
+                        Create a section from the + Section button in the chat list.
+                      </p>
+                    ) : (
+                      <div className="flex flex-wrap gap-1">
+                        {sections.map((section) => {
+                          const inSection = section.channelIds.includes(channel.id);
+                          return (
+                            <button
+                              key={section.id}
+                              type="button"
+                              onClick={() => void toggleSectionChannel(section, channel.id)}
+                              className={`rounded-full border px-2 py-0.5 text-xs ${
+                                inSection
+                                  ? 'border-[var(--color-accent)] bg-[var(--color-accent)]/10'
+                                  : 'border-[var(--color-border)]'
+                              }`}
+                            >
+                              {inSection ? '✓ ' : ''}
+                              {section.name}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    )}
                   </div>
                   {channel.archivedAt && <p className="text-xs text-[var(--color-text-muted)]">This channel is archived.</p>}
                 </div>

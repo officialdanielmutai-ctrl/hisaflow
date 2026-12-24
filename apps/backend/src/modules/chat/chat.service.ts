@@ -1317,6 +1317,140 @@ export class ChatService {
     return recent.length > limit;
   }
 
+  // ── Custom sidebar sections (Layer 7) ─────────────────────────────────────
+
+  private async sectionsShape(organizationId: string, userId: string) {
+    const sections = await this.prisma.db.chatSection.findMany({
+      where: { organizationId, userId },
+      orderBy: [{ position: 'asc' }, { createdAt: 'asc' }],
+      include: {
+        items: { orderBy: { position: 'asc' }, select: { channelId: true } },
+      },
+    });
+    if (sections.length === 0) return [];
+    const memberships = await this.prisma.db.chatMember.findMany({
+      where: {
+        organizationId,
+        userId,
+        channelId: {
+          in: sections.flatMap((section) =>
+            section.items.map((item) => item.channelId),
+          ),
+        },
+      },
+      select: { channelId: true },
+    });
+    const allowed = new Set(memberships.map((row) => row.channelId));
+    return sections.map((section) => ({
+      id: section.id,
+      name: section.name,
+      position: section.position,
+      channelIds: section.items
+        .map((item) => item.channelId)
+        .filter((channelId) => allowed.has(channelId)),
+    }));
+  }
+
+  async listSections(organizationId: string, userId: string) {
+    return { sections: await this.sectionsShape(organizationId, userId) };
+  }
+
+  private async ownedSectionOrThrow(
+    organizationId: string,
+    userId: string,
+    sectionId: string,
+  ) {
+    const section = await this.prisma.db.chatSection.findFirst({
+      where: { id: sectionId, organizationId, userId },
+    });
+    if (!section) throw new NotFoundException('Section not found');
+    return section;
+  }
+
+  async createSection(
+    organizationId: string,
+    userId: string,
+    rawName: string,
+  ) {
+    const name = (rawName ?? '').trim();
+    if (!name) throw new BadRequestException('Section name is required');
+    if (name.length > 60) throw new BadRequestException('Section name is too long');
+    const count = await this.prisma.db.chatSection.count({
+      where: { organizationId, userId },
+    });
+    if (count >= 20) throw new BadRequestException('You can have up to 20 sections');
+    const created = await this.prisma.db.chatSection.create({
+      data: { organizationId, userId, name, position: count },
+    });
+    return {
+      id: created.id,
+      name: created.name,
+      position: created.position,
+      channelIds: [],
+    };
+  }
+
+  async renameSection(
+    organizationId: string,
+    userId: string,
+    sectionId: string,
+    rawName: string,
+  ) {
+    await this.ownedSectionOrThrow(organizationId, userId, sectionId);
+    const name = (rawName ?? '').trim();
+    if (!name) throw new BadRequestException('Section name is required');
+    if (name.length > 60) throw new BadRequestException('Section name is too long');
+    await this.prisma.db.chatSection.update({
+      where: { id: sectionId },
+      data: { name },
+    });
+    return this.listSections(organizationId, userId);
+  }
+
+  async deleteSection(
+    organizationId: string,
+    userId: string,
+    sectionId: string,
+  ) {
+    const result = await this.prisma.db.chatSection.deleteMany({
+      where: { id: sectionId, organizationId, userId },
+    });
+    if (result.count === 0) throw new NotFoundException('Section not found');
+    return this.listSections(organizationId, userId);
+  }
+
+  async addSectionChannel(
+    organizationId: string,
+    userId: string,
+    sectionId: string,
+    channelId: string,
+  ) {
+    await this.ownedSectionOrThrow(organizationId, userId, sectionId);
+    await this.membershipOrThrow(organizationId, userId, channelId);
+    const count = await this.prisma.db.chatSectionItem.count({
+      where: { sectionId },
+    });
+    await this.prisma.db.chatSectionItem.upsert({
+      where: { sectionId_channelId: { sectionId, channelId } },
+      update: {},
+      create: { sectionId, organizationId, channelId, position: count },
+    });
+    return this.listSections(organizationId, userId);
+  }
+
+  async removeSectionChannel(
+    organizationId: string,
+    userId: string,
+    sectionId: string,
+    channelId: string,
+  ) {
+    await this.ownedSectionOrThrow(organizationId, userId, sectionId);
+    await this.prisma.db.chatSectionItem.deleteMany({
+      where: { sectionId, organizationId, channelId },
+    });
+    return this.listSections(organizationId, userId);
+  }
+
   /**
    * Layer 8 — turn a chat message (or a thread reply) into a Note. The note
    * carries the message body, the author/channel context and any list lines

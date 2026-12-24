@@ -20,7 +20,7 @@
 | 4 | Conversation depth | ✅ Done | see git log | thread side panel + replies, auto-follow (backend), reaction chips (quick emojis), mention picker, inline edit, author/manager delete tombstone, pin/save, notification level / mute / pin / close-DM settings, channel settings + archive, add members, new channel / DM modal (public channel discovery + join) |
 | 5 | Notifications | ✅ Done (code) | see git log | per-chat levels/mute, visibility suppression, grouped tag, `sendPushToUsers`; no push e2e (VAPID absent → sender no-ops) |
 | 6 | Attachments | ✅ Done | see git log | multipart upload (JPEG/PNG/WebP ≤ 4 MB) to Postgres bytea; `attachmentIds` linked on send; authorised content route (message membership or uploader-only for unsent); client canvas downscale ≤1600 px; attach button + pending chips + authenticated image loader; e2e |
-| 7 | Find and organise | ◐ Partial (core) | see git log | **message search** (PostgreSQL `simple` FTS, joined to the caller's chats, hides deleted, group-DM join-time) + **activity feed** (`GET /chat/activity` mentions + reactions + UI panel) + mute / close DM / pin / archive / levels done; **custom sidebar sections pending** |
+| 7 | Find and organise | ✅ Done | see git log | **message search** (PostgreSQL `simple` FTS, joined to the caller's chats, hides deleted, group-DM join-time) + **activity feed** (`GET /chat/activity` mentions + reactions + UI panel) + **custom sidebar sections** (ChatSection/ChatSectionItem, private per user, chips filter + "+ Section" + details-panel toggles) + mute / close DM / pin / archive / levels |
 | 8 | Business links | ✅ Done | see git log | **message → Note**, **record links** (`linkedRecords` on send → `ChatLinkedRecord` → chips), business-type **channel templates**, and the read-only **#alerts system channel** (auto-provisioned, auto-join on chat open, alerts mirrored once per alert via `postAlertToChat`, authorId null, send refused) |
 | 9 | Harden and release | ◐ Partial | `docs/chat/HARDENING.md` | rate limits (30/min/user, 120/min/org → 429), input/attachment limits, attachment authz, tenant-isolation + permission e2e, **100-cycle reconnect/replay e2e**, rollout/rollback notes; load test, export/retention, full accessibility audit pending |
 
@@ -182,3 +182,22 @@ Last verified state at `6438857`:
   - Remaining: Layer 7 custom sidebar sections; Layer 9 load test, retention
     setting, accessibility audit, quiet hours, per-instance rate limiter, link
     previews.
+
+- **2026-12-24 — Goal round 5: custom sidebar sections (Layer 7 complete)**
+  - Additive migration `20261224000200_add_chat_sections` adds `chat_sections`
+    and `chat_section_items` (per-user, per-org, unique `(section_id, channel_id)`).
+  - `GET/POST/PATCH/DELETE /chat/sections...` plus add/remove channel routes.
+    Ownership is always `(organizationId, userId)`; adding a channel first
+    validates current membership, and listing filters out channels the user no
+    longer belongs to. Up to 20 sections; name ≤ 60.
+  - UI: section chips above the search box filter the chat list to that
+    section; `+ Section` prompts for a name; details panel has per-section
+    toggles for the open chat.
+  - Chat e2e **20/20** (new: privacy — another user can't see/modify the owner's
+    sections, can't add a channel they are not a member of; add/remove/rename/
+    delete). Full gates: all `tsc` ✅ · `format:check` ✅ · `lint` ✅ · theme
+    14/14 + CSS unchanged · frontend 569/569 · admin 12/12 · backend unit
+    1074/1075 (pre-existing gateway only) · backend e2e **62/62** · `pnpm build`
+    5/5 ✅.
+  - Remaining (Layer 9 only): load test, retention setting, accessibility
+    audit, quiet hours, per-instance rate limiter, link previews.

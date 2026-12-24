@@ -13,6 +13,21 @@ Update this file after every meaningful implementation change.
 
 ## Completed
 
+- **2026-12-24 (goal round 5) — Team Chat custom sidebar sections (Layer 7
+  complete).**
+  - Additive migration `20261224000200_add_chat_sections` adds `chat_sections`
+    and `chat_section_items` (user/org private, unique section+channel).
+  - Endpoints: list/create/rename/delete sections + add/remove channel; always
+    scoped to (organizationId, userId); channel add validates membership;
+    listing drops channels the user left; ≤20 sections, name ≤60.
+  - UI: section chips filter the chat list, `+ Section` prompt creates one,
+    details panel toggles a chat in/out of each section.
+  - Chat e2e **20/20** (new section privacy/membership/rename/delete test);
+    full e2e **62/62**; frontend 569/569; admin 12/12; theme 14/14; backend unit
+    1074/1075 (only pre-existing gateway failure); format/lint/typechecks/build
+    5/5 green. Docs updated.
+  - Layer 9 remaining: load test, retention setting, accessibility audit,
+    quiet hours, per-instance rate limiter, link previews.
 - **2026-12-24 (goal round 4) — Team Chat self-service chat export + rich-text
   formatting subset.**
   - `GET /exports/my-chat-messages` (any role) returns a CSV of the caller's own

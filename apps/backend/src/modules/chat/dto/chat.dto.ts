@@ -181,3 +181,15 @@ export class ChatPresenceDto {
   @IsString()
   activeChatId?: string;
 }
+
+export class CreateChatSectionDto {
+  @IsString()
+  @MinLength(1)
+  @MaxLength(60)
+  name!: string;
+}
+
+export class AddChatSectionChannelDto {
+  @IsString()
+  channelId!: string;
+}

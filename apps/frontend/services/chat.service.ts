@@ -379,6 +379,48 @@ export async function getChatActivity(token: string, orgId: string) {
   return apiGet<ChatActivityResponse>('/chat/activity', token, orgId);
 }
 
+export interface ChatSection {
+  id: string;
+  name: string;
+  position: number;
+  channelIds: string[];
+}
+
+export async function getChatSections(token: string, orgId: string) {
+  return apiGet<{ sections: ChatSection[] }>('/chat/sections', token, orgId);
+}
+
+export async function createChatSection(token: string, orgId: string, name: string) {
+  return apiPost<ChatSection>('/chat/sections', token, orgId, { name });
+}
+
+export async function addChatSectionChannel(
+  token: string,
+  orgId: string,
+  sectionId: string,
+  channelId: string,
+) {
+  return apiPost<{ sections: ChatSection[] }>(
+    `/chat/sections/${sectionId}/channels`,
+    token,
+    orgId,
+    { channelId },
+  );
+}
+
+export async function removeChatSectionChannel(
+  token: string,
+  orgId: string,
+  sectionId: string,
+  channelId: string,
+) {
+  return apiDelete<{ sections: ChatSection[] }>(
+    `/chat/sections/${sectionId}/channels/${channelId}`,
+    token,
+    orgId,
+  );
+}
+
 export function getChatStreamUrl(sinceId: number) {
   return `${API_BASE_URL}/chat/stream?sinceId=${Math.max(0, Math.floor(sinceId))}`;
 }

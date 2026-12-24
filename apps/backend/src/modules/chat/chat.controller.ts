@@ -32,6 +32,8 @@ import { ChatStreamService } from './chat-stream.service';
 import {
   CreateChatChannelDto,
   CreateChatDmDto,
+  CreateChatSectionDto,
+  AddChatSectionChannelDto,
   ChatInviteMembersDto,
   ChatMemberSettingsDto,
   ChatPresenceDto,
@@ -423,5 +425,69 @@ export class ChatController {
     res.setHeader('Cache-Control', 'private, max-age=300');
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.send(content.data);
+  }
+
+  // ── Layer 7: custom sidebar sections (private to the caller) ───────────────
+
+  @Roles(...ANY_ROLE)
+  @Get('sections')
+  listSections(
+    @OrgContext() orgId: string,
+    @CurrentUser() user: { id: string },
+  ) {
+    return this.chat.listSections(orgId, user.id);
+  }
+
+  @Roles(...ANY_ROLE)
+  @Post('sections')
+  createSection(
+    @OrgContext() orgId: string,
+    @CurrentUser() user: { id: string },
+    @Body() dto: CreateChatSectionDto,
+  ) {
+    return this.chat.createSection(orgId, user.id, dto.name);
+  }
+
+  @Roles(...ANY_ROLE)
+  @Patch('sections/:id')
+  renameSection(
+    @OrgContext() orgId: string,
+    @CurrentUser() user: { id: string },
+    @Param('id') id: string,
+    @Body() dto: CreateChatSectionDto,
+  ) {
+    return this.chat.renameSection(orgId, user.id, id, dto.name);
+  }
+
+  @Roles(...ANY_ROLE)
+  @Delete('sections/:id')
+  deleteSection(
+    @OrgContext() orgId: string,
+    @CurrentUser() user: { id: string },
+    @Param('id') id: string,
+  ) {
+    return this.chat.deleteSection(orgId, user.id, id);
+  }
+
+  @Roles(...ANY_ROLE)
+  @Post('sections/:id/channels')
+  addSectionChannel(
+    @OrgContext() orgId: string,
+    @CurrentUser() user: { id: string },
+    @Param('id') id: string,
+    @Body() dto: AddChatSectionChannelDto,
+  ) {
+    return this.chat.addSectionChannel(orgId, user.id, id, dto.channelId);
+  }
+
+  @Roles(...ANY_ROLE)
+  @Delete('sections/:id/channels/:channelId')
+  removeSectionChannel(
+    @OrgContext() orgId: string,
+    @CurrentUser() user: { id: string },
+    @Param('id') id: string,
+    @Param('channelId') channelId: string,
+  ) {
+    return this.chat.removeSectionChannel(orgId, user.id, id, channelId);
   }
 }

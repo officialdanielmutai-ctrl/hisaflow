@@ -1266,4 +1266,86 @@ describe('Team Chat (e2e, real Postgres)', () => {
     expect(ownerCsv).toContain('owner line');
     expect(ownerCsv).not.toContain('staff private line');
   });
+
+  it('keeps custom sidebar sections private to their owner and validates channels', async () => {
+    await enableChat();
+    const { org, users } = await seedOrg('Sections', ['OWNER', 'STAFF']);
+    const [owner, staff] = users;
+    const created = await createChannel(org.id, owner.id, {
+      name: 'section-room',
+      memberIds: [staff.id],
+    });
+    const channelId = created.body.id as string;
+
+    const empty = await call(org.id, owner.id, '/chat/sections');
+    expect(empty.body.sections).toEqual([]);
+    const createdSection = await call(org.id, owner.id, '/chat/sections', {
+      method: 'POST',
+      body: { name: 'Field team' },
+    });
+    expect(createdSection.status).toBe(201);
+    expect(createdSection.body).toMatchObject({ name: 'Field team', channelIds: [] });
+    const sectionId = createdSection.body.id as string;
+
+    const added = await call(org.id, owner.id, `/chat/sections/${sectionId}/channels`, {
+      method: 'POST',
+      body: { channelId },
+    });
+    expect(added.status).toBe(201);
+    expect(added.body.sections[0].channelIds).toEqual([channelId]);
+
+    // Another user cannot see or touch the owner's sections.
+    const staffSections = await call(org.id, staff.id, '/chat/sections');
+    expect(staffSections.body.sections).toEqual([]);
+    const staffAdd = await call(org.id, staff.id, `/chat/sections/${sectionId}/channels`, {
+      method: 'POST',
+      body: { channelId },
+    });
+    expect(staffAdd.status).toBe(404);
+
+    // A user can make their own section and add channels they belong to...
+    const own = await call(org.id, staff.id, '/chat/sections', {
+      method: 'POST',
+      body: { name: 'Mine' },
+    });
+    expect(own.status).toBe(201);
+    const ownAdd = await call(org.id, staff.id, `/chat/sections/${own.body.id}/channels`, {
+      method: 'POST',
+      body: { channelId },
+    });
+    expect(ownAdd.status).toBe(201);
+
+    // ...but not a channel they are not a member of.
+    const privateChannel = await createChannel(org.id, owner.id, {
+      name: 'private-ops',
+      visibility: 'PRIVATE',
+    });
+    const denied = await call(org.id, staff.id, `/chat/sections/${own.body.id}/channels`, {
+      method: 'POST',
+      body: { channelId: privateChannel.body.id },
+    });
+    expect(denied.status).toBe(404);
+
+    const removed = await call(
+      org.id,
+      owner.id,
+      `/chat/sections/${sectionId}/channels/${channelId}`,
+      { method: 'DELETE' },
+    );
+    expect(removed.status).toBe(200);
+    expect(removed.body.sections[0].channelIds).toEqual([]);
+
+    const renamed = await call(org.id, owner.id, `/chat/sections/${sectionId}`, {
+      method: 'PATCH',
+      body: { name: 'Ops' },
+    });
+    expect(renamed.status).toBe(200);
+    expect(renamed.body.sections[0].name).toBe('Ops');
+
+    const deleted = await call(org.id, owner.id, `/chat/sections/${sectionId}`, {
+      method: 'DELETE',
+    });
+    expect(deleted.status).toBe(200);
+    expect(deleted.body.sections).toEqual([]);
+  });
 });

@@ -2347,3 +2347,34 @@ model ChatPresence {
   @@unique([organizationId, userId])
   @@map("chat_presence")
 }
+
+/// User-defined sidebar sections (Layer 7). Private to one user in one org.
+model ChatSection {
+  id             String   @id @default(cuid())
+  organizationId String   @map("organization_id")
+  userId         String   @map("user_id")
+  name           String
+  position       Int      @default(0)
+  createdAt      DateTime @default(now()) @map("created_at")
+  updatedAt      DateTime @updatedAt @map("updated_at")
+
+  items ChatSectionItem[]
+
+  @@index([organizationId, userId])
+  @@map("chat_sections")
+}
+
+model ChatSectionItem {
+  id             String   @id @default(cuid())
+  sectionId      String   @map("section_id")
+  organizationId String   @map("organization_id")
+  channelId      String   @map("channel_id")
+  position       Int      @default(0)
+  createdAt      DateTime @default(now()) @map("created_at")
+
+  section ChatSection @relation(fields: [sectionId], references: [id], onDelete: Cascade)
+
+  @@unique([sectionId, channelId])
+  @@index([sectionId])
+  @@map("chat_section_items")
+}
