@@ -13,6 +13,15 @@ Update this file after every meaningful implementation change.
 
 ## Completed
 
+- **2026-12-24 (post-build) — Team Chat test rollout enabled globally.**
+  Production `feature_flags` row upserted: `team_chat` / `GLOBAL` / scope_value
+  `''` / enabled `true` / rollout 100% / updatedBy `chat-test-rollout` (verified
+  by read-back). Production had 25 orgs and 0 subscriptions → all on the default
+  Team trial, so the TeamChat tier gate passes for every org; no code change
+  needed. Rollback = set the flag row `enabled=false`/delete. Production API
+  `/chat/availability` + `/chat/chats` return 401 without a token (routes live).
+  Unauthenticated frontend app paths are rewritten to 404 by Clerk, so `/chat`
+  page could not be curl-verified. Docs: `docs/chat/PROGRESS.md` §Test rollout.
 - **2026-12-24 (goal round 11) — Team Chat staging load/delivery-latency probe.**
   - New `scripts/chat-load.mjs` + root `pnpm chat:load`: opens real fetch SSE
     stream with Clerk token, sends N REST messages with unique clientMessageIds,
