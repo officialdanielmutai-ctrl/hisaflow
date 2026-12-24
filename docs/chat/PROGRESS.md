@@ -163,3 +163,22 @@ Last verified state at `6438857`:
   - Remaining: Layer 7 custom sidebar sections; Layer 9 load test, retention &
     export (user's own messages), full accessibility audit, quiet hours,
     rich-text formatting subset, per-instance rate limiter caveat.
+
+- **2026-12-24 — Goal round 4: self-service chat export + rich-text subset**
+  - **Chat export (DPA):** `GET /exports/my-chat-messages` — any role; a CSV of
+    the caller's OWN authored messages (id, createdAt, channel, seq, body,
+    editedAt, threadRootId, deletedAt). Filter is `authorId = caller`; other
+    people's messages (incl. DMs) never appear; deleted rows export as
+    `[deleted]`. Controller passes `CurrentUser` and the literal route is
+    declared before `:dataset`. `DataExportModule` added to the e2e app; e2e
+    proves staff/owner each only see their own lines.
+  - **Rich-text subset:** new `lib/chat-format.tsx` `renderChatBody` renders
+    **bold**, *italic*, `code`, http(s) links and `- ` bullet lists as React
+    nodes; HTML in a body stays literal text (no `dangerouslySetInnerHTML`).
+    Wired into message rendering. New `lib/chat-format.spec.tsx` (4 tests).
+  - Chat e2e **19/19**; full e2e **61/61**; frontend **569/569** (64 files +
+    4 new formatter tests); backend unit 1074/1075 (pre-existing gateway only);
+    admin 12/12; theme 14/14; format/lint/typechecks/build green.
+  - Remaining: Layer 7 custom sidebar sections; Layer 9 load test, retention
+    setting, accessibility audit, quiet hours, per-instance rate limiter, link
+    previews.

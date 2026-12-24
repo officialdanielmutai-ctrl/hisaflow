@@ -44,6 +44,7 @@ import {
 } from '@/services/chat.service';
 import { getStaffMembers, type StaffMember } from '@/services/organizations.service';
 import { prepareChatImage } from '@/lib/chat-image';
+import { renderChatBody } from '@/lib/chat-format';
 import {
   ArrowLeft,
   Bell,
@@ -1120,7 +1121,7 @@ export default function ChatWorkspace() {
                 </span>
               </span>
             ) : (
-              message.body
+              renderChatBody(message.body ?? '')
             )}
           </div>
           {!deleted && message.reactions.length > 0 && (

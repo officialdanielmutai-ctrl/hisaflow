@@ -33,12 +33,16 @@ what still needs doing before a public rollout. Chat stays behind the
   rollout (the LISTEN/NOTIFY bus already handles cross-instance events).
 - **Quiet hours** cannot be enforced — there is no per-user quiet-hours setting
   in the repo yet (see `FOUND_ISSUES.md` F7). Notification levels + mute work.
-- **Retention & export.** Messages are kept indefinitely; the org data-export
-  module does not yet include a user's own chat messages. Retention choice and
-  DPA export are still to be implemented.
-- **Rich text formatting** (bold/italic/code/links/lists) is not rendered —
-  messages are plain text with preserved line breaks. Link previews are not
-  implemented (Framework §Messages formatting subset remains a gap).
+- **Retention & export.** Messages are kept indefinitely (an organisation-chosen
+  retention period is still a follow-up). A DPA self-service export is
+  available to any role at `GET /exports/my-chat-messages`: a CSV of the
+  caller's OWN authored messages only — other people's messages (incl. DMs) are
+  never included and deleted rows export as `[deleted]`. No org-wide chat audit
+  export is offered (DMs stay private).
+- **Rich text formatting** is rendered client-side by `lib/chat-format.tsx`:
+  **bold**, *italic*, `code`, http(s) links and `- ` bullet lists; HTML in a body
+  is rendered as literal text (no `dangerouslySetInnerHTML`). Link previews are
+  not implemented.
 - **Accessibility pass.** Buttons carry `aria-label`s, the thread/details
   panels use headings, unread state is text/count, and the sheet uses semantic
   buttons; but a full keyboard/focus order + screen-reader + 44 px touch-target

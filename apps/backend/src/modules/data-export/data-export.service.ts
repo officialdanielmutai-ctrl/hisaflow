@@ -56,6 +56,42 @@ export class DataExportService {
     }
   }
 
+  /**
+   * Team Chat DPA export: a user can download the messages THEY authored in
+   * this organisation. Owner/manager access is not required and other people's
+   * messages (including DMs) are never included — the filter is authorId = caller.
+   * Deleted messages are exported as a placeholder only (the API never returns
+   * the deleted text); the row stays so the caller knows it existed.
+   */
+  async myChatMessages(organizationId: string, userId: string) {
+    const messages = await this.prisma.db.chatMessage.findMany({
+      where: { organizationId, authorId: userId },
+      orderBy: { createdAt: 'asc' },
+      include: { channel: { select: { name: true, type: true, systemKey: true } } },
+    });
+    const rows = messages.map((message) => [
+      message.id,
+      message.createdAt,
+      message.channel?.type === 'CHANNEL'
+        ? `#${message.channel?.name ?? 'channel'}`
+        : message.channel?.type === 'GROUP_DM'
+          ? 'Group DM'
+          : 'DM',
+      message.seq,
+      message.deletedAt ? '[deleted]' : message.body,
+      message.editedAt,
+      message.threadRootId,
+      message.deletedAt,
+    ]);
+    return {
+      filename: 'hisaflow-chat-messages.csv',
+      csv: toCsv(
+        ['id', 'createdAt', 'channel', 'seq', 'body', 'editedAt', 'threadRootId', 'deletedAt'],
+        rows,
+      ),
+    };
+  }
+
   private async inventory(organizationId: string) {
     const items = await this.prisma.db.inventoryItem.findMany({
       where: { organizationId },

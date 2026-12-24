@@ -1231,4 +1231,39 @@ describe('Team Chat (e2e, real Postgres)', () => {
     });
     expect(stored).toBe(100);
   });
+
+  it('exports only the caller own chat messages via the self-service CSV', async () => {
+    await enableChat();
+    const { org, users } = await seedOrg('ExportChat', ['OWNER', 'STAFF']);
+    const [owner, staff] = users;
+    const created = await createChannel(org.id, owner.id, {
+      name: 'export-room',
+      memberIds: [staff.id],
+    });
+    const channelId = created.body.id as string;
+    await call(org.id, staff.id, `/chat/channels/${channelId}/messages`, {
+      method: 'POST',
+      body: { body: 'staff private line' },
+    });
+    await call(org.id, owner.id, `/chat/channels/${channelId}/messages`, {
+      method: 'POST',
+      body: { body: 'owner line' },
+    });
+
+    const staffRes = await fetch(`${baseUrl(app)}/exports/my-chat-messages`, {
+      headers: { 'x-test-user-id': staff.id, 'x-organization-id': org.id },
+    });
+    expect(staffRes.status).toBe(200);
+    const staffCsv = await staffRes.text();
+    expect(staffCsv).toContain('staff private line');
+    expect(staffCsv).toContain('export-room');
+    expect(staffCsv).not.toContain('owner line');
+
+    const ownerRes = await fetch(`${baseUrl(app)}/exports/my-chat-messages`, {
+      headers: { 'x-test-user-id': owner.id, 'x-organization-id': org.id },
+    });
+    const ownerCsv = await ownerRes.text();
+    expect(ownerCsv).toContain('owner line');
+    expect(ownerCsv).not.toContain('staff private line');
+  });
 });

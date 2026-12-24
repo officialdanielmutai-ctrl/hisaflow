@@ -13,6 +13,25 @@ Update this file after every meaningful implementation change.
 
 ## Completed
 
+- **2026-12-24 (goal round 4) — Team Chat self-service chat export + rich-text
+  formatting subset.**
+  - `GET /exports/my-chat-messages` (any role) returns a CSV of the caller's own
+    authored chat messages (id, createdAt, channel, seq, body, editedAt,
+    threadRootId, deletedAt); other people's messages incl. DMs are never
+    included, deleted rows export as `[deleted]`. Controller passes
+    CurrentUser and declares the literal route before `:dataset`;
+    DataExportModule added to the e2e app; e2e covers staff/owner isolation.
+  - New `apps/frontend/lib/chat-format.tsx` (`renderChatBody`) renders the safe
+    subset: **bold**, *italic*, `code`, http(s) links, `- ` bullet lists, as
+    React nodes (HTML stays literal; no dangerouslySetInnerHTML). Wired into
+    message rendering; 4 new vitest cases in `lib/chat-format.spec.tsx`.
+  - Gates: format/lint/all typechecks ✅, theme 14/14, frontend **569/569**,
+    admin 12/12, backend unit 1074/1075 (only pre-existing gateway failure),
+    backend e2e **61/61** (chat 19), build 5/5 ✅. `docs/chat/HARDENING.md` and
+    `docs/chat/PROGRESS.md` updated.
+  - Remaining: Layer 7 custom sidebar sections; Layer 9 load test, retention
+    setting, accessibility audit, quiet hours, per-instance rate limiter, link
+    previews.
 - **2026-12-24 (goal round 3) — Team Chat #alerts system channel + 100-cycle
   reconnect/replay e2e; Layer 8 complete.**
   - `#alerts` auto-provisioned (`systemKey 'alerts'`, isSystem), auto-joined via
