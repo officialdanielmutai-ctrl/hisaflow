@@ -9,9 +9,10 @@ import { ChatRealtimeService } from './chat-realtime.service';
 import { ChatService } from './chat.service';
 import { ChatStreamService } from './chat-stream.service';
 import { NotificationsModule } from '../notifications/notifications.module';
+import { NotesModule } from '../notes/notes.module';
 
 @Module({
-  imports: [NotificationsModule],
+  imports: [NotificationsModule, NotesModule],
   controllers: [ChatController, ChatAvailabilityController],
   providers: [
     ChatService,

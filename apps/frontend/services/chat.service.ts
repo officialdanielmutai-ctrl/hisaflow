@@ -185,6 +185,7 @@ export async function sendChatMessage(
     alsoSendToChannel?: boolean;
     mentionUserIds?: string[];
     mentionsChannel?: boolean;
+    attachmentIds?: string[];
   },
 ) {
   return apiPost<ChatMessageView>(`/chat/channels/${channelId}/messages`, token, orgId, payload);
@@ -320,8 +321,88 @@ export async function getChatEvents(token: string, orgId: string, sinceId: numbe
   );
 }
 
+export interface ChatSearchResult {
+  id: string;
+  channelId: string;
+  channelName: string | null;
+  channelType: ChatChannelType;
+  seq: number;
+  body: string;
+  authorId: string | null;
+  authorName: string | null;
+  createdAt: string;
+}
+
+export async function searchChatMessages(token: string, orgId: string, q: string) {
+  return apiGet<{ query: string; results: ChatSearchResult[] }>(
+    `/chat/search?q=${encodeURIComponent(q)}`,
+    token,
+    orgId,
+  );
+}
+
+export async function createChatNoteFromMessage(
+  token: string,
+  orgId: string,
+  messageId: string,
+) {
+  return apiPost<{ noteId: string; title: string }>(
+    `/chat/messages/${messageId}/to-note`,
+    token,
+    orgId,
+    {},
+  );
+}
+
 export function getChatStreamUrl(sinceId: number) {
   return `${API_BASE_URL}/chat/stream?sinceId=${Math.max(0, Math.floor(sinceId))}`;
+}
+
+export interface ChatAttachmentUpload {
+  id: string;
+  fileName: string;
+  mimeType: string;
+  size: number;
+}
+
+export function getChatAttachmentUrl(attachmentId: string) {
+  return `${API_BASE_URL}/chat/attachments/${attachmentId}/content`;
+}
+
+/**
+ * Uploads an image (already downscaled by `prepareChatImage`) to a chat. The
+ * attachment is unlinked until a message is sent with its id; the content URL
+ * always requires the Clerk token + organisation header.
+ */
+export async function uploadChatAttachment(
+  token: string,
+  orgId: string,
+  channelId: string,
+  file: Blob,
+  fileName: string,
+): Promise<ChatAttachmentUpload> {
+  const form = new FormData();
+  form.append('file', file, fileName);
+  const response = await fetch(`${API_BASE_URL}/chat/channels/${channelId}/attachments`, {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${token}`,
+      'x-organization-id': orgId,
+    },
+    body: form,
+  });
+  if (!response.ok) {
+    let message = 'Could not upload the image';
+    try {
+      const body = (await response.json()) as { message?: string | string[] };
+      if (typeof body.message === 'string') message = body.message;
+      else if (Array.isArray(body.message) && body.message.length > 0) message = body.message[0];
+    } catch {
+      // Keep the generic message.
+    }
+    throw new Error(message);
+  }
+  return (await response.json()) as ChatAttachmentUpload;
 }
 
 export function chatDisplayName(chat: {

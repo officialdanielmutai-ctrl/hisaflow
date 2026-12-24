@@ -13,6 +13,25 @@ Update this file after every meaningful implementation change.
 
 ## Completed
 
+- **2026-12-24 (goal round 1) — Team Chat Layers 6–8 (attachments, search,
+  message→Note).** Same branch history, docs `docs/chat/PROGRESS.md` updated.
+  - L6: image upload → Postgres bytea (`ChatAttachment`/`ChatAttachmentBlob`),
+    multipart `POST /chat/channels/:id/attachments` (JPEG/PNG/WebP ≤4 MB),
+    `attachmentIds` linked on send (sender, ≤1 h, unattached), authorised
+    `GET /chat/attachments/:id/content` (channel member or uploader-for-unsent,
+    never public), client canvas downscale ≤1600 px, attach button + pending
+    chips + authenticated image loader.
+  - L7: `GET /chat/search?q=` PostgreSQL `simple` full-text search joined to the
+    caller's `chat_members` (org scoped, hides deleted, group-DM join-time);
+    chat-list search box with debounced results. Mute/close/pin/archive already
+    present; activity feed + custom sections still pending.
+  - L8: `POST /chat/messages/:id/to-note` creates a Note via NotesService with
+    channel/author/link context and list lines as checklist items; per-message
+    “save as note” action. Record cards, #alerts channel, channel templates
+    still pending.
+  - Verified: typechecks all, format, lint 0 errors, theme 14/14, frontend
+    565/565, admin 12/12, backend unit 1074/1075 (only pre-existing gateway),
+    backend e2e 56/56 (chat 14), build 5/5.
 - **2026-12-24 — Team Chat v1 core (branch `feat/team-chat-v1`, rollback tag
   `pre-team-chat-build-backup` at `6438857`).** Docs: `docs/chat/DECISIONS.md`,
   `docs/chat/FOUND_ISSUES.md`, `docs/chat/PROGRESS.md`; framework committed as

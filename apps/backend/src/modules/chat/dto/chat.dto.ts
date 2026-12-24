@@ -69,6 +69,12 @@ export class SendChatMessageDto {
   @IsOptional()
   @IsBoolean()
   mentionsChannel?: boolean;
+
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(4)
+  @IsString({ each: true })
+  attachmentIds?: string[];
 }
 
 export class EditChatMessageDto {

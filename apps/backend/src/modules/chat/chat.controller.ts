@@ -1,4 +1,5 @@
 import {
+  BadRequestException,
   Body,
   Controller,
   Delete,
@@ -7,9 +8,14 @@ import {
   Patch,
   Post,
   Query,
+  Res,
   Sse,
+  UploadedFile,
+  UseInterceptors,
   UseGuards,
 } from '@nestjs/common';
+import { FileInterceptor } from '@nestjs/platform-express';
+import type { Response } from 'express';
 import { AppRole, Roles } from '../../core/decorators/roles.decorator';
 import { ClerkAuthGuard } from '../../core/guards/clerk-auth.guard';
 import { RolesGuard } from '../../core/guards/roles.guard';
@@ -116,6 +122,16 @@ export class ChatController {
       ? events[events.length - 1].id
       : await this.stream.latestEventId(orgId);
     return { events, latestId };
+  }
+
+  @Roles(...ANY_ROLE)
+  @Get('search')
+  searchMessages(
+    @OrgContext() orgId: string,
+    @CurrentUser() user: { id: string },
+    @Query('q') q?: string,
+  ) {
+    return this.chat.searchMessages(orgId, user.id, q ?? '');
   }
 
   @Roles(...ANY_ROLE)
@@ -295,6 +311,16 @@ export class ChatController {
   }
 
   @Roles(...ANY_ROLE)
+  @Post('messages/:id/to-note')
+  createNoteFromMessage(
+    @OrgContext() orgId: string,
+    @CurrentUser() user: { id: string },
+    @Param('id') id: string,
+  ) {
+    return this.chat.createNoteFromMessage(orgId, user.id, id);
+  }
+
+  @Roles(...ANY_ROLE)
   @Patch('channels/:id/members/me')
   updateMySettings(
     @OrgContext() orgId: string,
@@ -345,5 +371,42 @@ export class ChatController {
     @Body() dto: ChatInviteMembersDto,
   ) {
     return this.chat.addMembers(orgId, user.id, id, dto.userIds);
+  }
+
+  // ── Layer 6: attachments (Postgres blob store, authorised reads only) ─────
+
+  @Roles(...ANY_ROLE)
+  @Post('channels/:id/attachments')
+  @UseInterceptors(
+    FileInterceptor('file', { limits: { fileSize: 4 * 1024 * 1024 } }),
+  )
+  uploadAttachment(
+    @OrgContext() orgId: string,
+    @CurrentUser() user: { id: string },
+    @Param('id') id: string,
+    @UploadedFile() file: Express.Multer.File | undefined,
+  ) {
+    if (!file) throw new BadRequestException('No image uploaded');
+    return this.chat.uploadAttachment(orgId, user.id, id, file);
+  }
+
+  @Roles(...ANY_ROLE)
+  @Get('attachments/:id/content')
+  async attachmentContent(
+    @OrgContext() orgId: string,
+    @CurrentUser() user: { id: string },
+    @Param('id') id: string,
+    @Res() res: Response,
+  ) {
+    const content = await this.chat.getAttachmentContent(orgId, user.id, id);
+    res.setHeader('Content-Type', content.mimeType);
+    res.setHeader('Content-Length', String(content.data.length));
+    res.setHeader(
+      'Content-Disposition',
+      `inline; filename="${content.fileName.replace(/["\\\r\n]/g, '_')}"`,
+    );
+    res.setHeader('Cache-Control', 'private, max-age=300');
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.send(content.data);
   }
 }

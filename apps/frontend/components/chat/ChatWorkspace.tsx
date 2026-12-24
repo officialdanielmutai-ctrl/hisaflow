@@ -15,6 +15,7 @@ import {
   deleteChatMessage,
   editChatMessage,
   getChatChannel,
+  getChatAttachmentUrl,
   getChatEvents,
   getChatMessages,
   getChats,
@@ -22,6 +23,8 @@ import {
   joinChatChannel,
   listPublicChatChannels,
   markChatRead,
+  createChatNoteFromMessage,
+  searchChatMessages,
   sendChatMessage,
   sendChatTyping,
   toggleChatPin,
@@ -29,20 +32,25 @@ import {
   toggleChatSave,
   updateChatMemberSettings,
   updateChatPresence,
+  uploadChatAttachment,
   type ChatChannelDetails,
   type ChatEventEnvelope,
   type ChatMessageView,
   type ChatSummary,
   type ChatNotificationLevel,
+  type ChatSearchResult,
 } from '@/services/chat.service';
 import { getStaffMembers, type StaffMember } from '@/services/organizations.service';
+import { prepareChatImage } from '@/lib/chat-image';
 import {
   ArrowLeft,
   Bell,
   BellOff,
   Bookmark,
   BookmarkCheck,
+  FileText,
   Hash,
+  ImagePlus,
   Lock,
   MessagesSquare,
   MoreVertical,
@@ -64,6 +72,7 @@ interface OutboxItem {
   channelId: string;
   threadRootId?: string;
   body: string;
+  attachmentIds?: string[];
   createdAt: string;
   failed: boolean;
 }
@@ -103,6 +112,63 @@ function typingText(typing: Record<string, { name: string; at: number }>, me: st
   return names.length === 1 ? `${names[0]} is typing…` : `${names.length} people are typing…`;
 }
 
+function ChatAttachmentImage({
+  attachmentId,
+  fileName,
+  orgId,
+}: {
+  attachmentId: string;
+  fileName: string;
+  orgId: string;
+}) {
+  const { getToken } = useAuth();
+  const [src, setSrc] = useState<string | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    let objectUrl: string | null = null;
+    void (async () => {
+      try {
+        const token = await getToken();
+        if (!token) return;
+        const response = await fetch(getChatAttachmentUrl(attachmentId), {
+          headers: {
+            Authorization: `Bearer ${token}`,
+            'x-organization-id': orgId,
+          },
+        });
+        if (!response.ok) return;
+        const blob = await response.blob();
+        if (cancelled) return;
+        objectUrl = URL.createObjectURL(blob);
+        setSrc(objectUrl);
+      } catch {
+        // Fall back to the filename chip.
+      }
+    })();
+    return () => {
+      cancelled = true;
+      if (objectUrl) URL.revokeObjectURL(objectUrl);
+    };
+  }, [attachmentId, orgId, getToken]);
+
+  if (!src) {
+    return (
+      <span className="rounded-lg border border-[var(--color-border)] px-2 py-1 text-xs">
+        {fileName}
+      </span>
+    );
+  }
+  return (
+    // eslint-disable-next-line @next/next/no-img-element
+    <img
+      src={src}
+      alt={fileName}
+      className="max-h-56 max-w-full rounded-xl border border-[var(--color-border)]"
+    />
+  );
+}
+
 export default function ChatWorkspace() {
   const availability = useChatAvailability();
   const { getToken } = useAuth();
@@ -114,6 +180,10 @@ export default function ChatWorkspace() {
   const [chatsLoading, setChatsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [filter, setFilter] = useState<'ALL' | 'UNREAD' | 'DMS' | 'CHANNELS'>('ALL');
+  const [searchQuery, setSearchQuery] = useState('');
+  const [searchResults, setSearchResults] = useState<ChatSearchResult[]>([]);
+  const [searching, setSearching] = useState(false);
+  const [notice, setNotice] = useState<string | null>(null);
 
   const [activeId, setActiveId] = useState<string | null>(null);
   const [channel, setChannel] = useState<ChatChannelDetails | null>(null);
@@ -140,6 +210,10 @@ export default function ChatWorkspace() {
   const [connection, setConnection] = useState<'connecting' | 'live' | 'polling' | 'offline'>('connecting');
 
   const [outbox, setOutbox] = useState<OutboxItem[]>([]);
+  const [pendingAttachments, setPendingAttachments] = useState<
+    Array<{ id: string; fileName: string; mimeType: string; size: number }>
+  >([]);
+  const [uploading, setUploading] = useState(false);
   const [newOpen, setNewOpen] = useState(false);
   const [newMode, setNewMode] = useState<'channel' | 'dm'>('channel');
   const [staff, setStaff] = useState<StaffMember[]>([]);
@@ -156,6 +230,7 @@ export default function ChatWorkspace() {
   const bottomRef = useRef<HTMLDivElement | null>(null);
   const lastTypingRef = useRef(0);
   const outboxRef = useRef<OutboxItem[]>([]);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
     activeIdRef.current = activeId;
@@ -206,6 +281,35 @@ export default function ChatWorkspace() {
     }
   }, [orgId, availability?.enabled, tokenOrThrow]);
 
+  const searchMode = searchQuery.trim().length >= 2;
+
+  useEffect(() => {
+    const query = searchQuery.trim();
+    if (query.length < 2 || !orgId || !availability?.enabled) {
+      setSearchResults([]);
+      setSearching(false);
+      return;
+    }
+    let cancelled = false;
+    setSearching(true);
+    const timer = setTimeout(async () => {
+      try {
+        const token = await getToken();
+        if (!token) return;
+        const data = await searchChatMessages(token, orgId, query);
+        if (!cancelled) setSearchResults(data.results);
+      } catch {
+        if (!cancelled) setSearchResults([]);
+      } finally {
+        if (!cancelled) setSearching(false);
+      }
+    }, 350);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [searchQuery, orgId, availability?.enabled, getToken]);
+
   useEffect(() => {
     if (availability?.enabled && availability.tierAllowed) {
       setChatsLoading(true);
@@ -241,6 +345,7 @@ export default function ChatWorkspace() {
       setDetailsOpen(false);
       setEditingId(null);
       setMentionIds([]);
+      setPendingAttachments([]);
       setMentionPicker(false);
       setLoadingMessages(true);
       try {
@@ -502,6 +607,10 @@ export default function ChatWorkspace() {
     const clientMessageId = makeClientId();
     const token = await tokenOrThrow();
     const mentions = threadRootId ? [] : mentionIds;
+    const attachmentIds = threadRootId ? [] : pendingAttachments.map((item) => item.id);
+    const optimisticAttachments = threadRootId
+      ? []
+      : pendingAttachments.map((item) => ({ ...item, width: null, height: null }));
     if (!threadRootId) {
       setDraft('');
       setMentionIds([]);
@@ -521,7 +630,7 @@ export default function ChatWorkspace() {
       mentionsChannel: false,
       mentionUserIds: mentions,
       reactions: [],
-      attachments: [],
+      attachments: optimisticAttachments,
       linkedRecords: [],
       savedByMe: false,
       pinned: false,
@@ -542,9 +651,11 @@ export default function ChatWorkspace() {
         clientMessageId,
         ...(threadRootId ? { threadRootId, alsoSendToChannel: threadAlso } : {}),
         ...(mentions.length ? { mentionUserIds: mentions } : {}),
+        ...(attachmentIds.length ? { attachmentIds } : {}),
       });
       if (!threadRootId) {
         setMessages((current) => current.map((msg) => (msg.id === optimistic.id ? saved : msg)));
+        setPendingAttachments([]);
       } else {
         setThreadReplies((current) => [...current, saved]);
         setThreadRoot((root) => (root ? { ...root, replyCount: root.replyCount + 1 } : root));
@@ -568,6 +679,7 @@ export default function ChatWorkspace() {
           channelId: activeId,
           threadRootId: threadRootId ?? undefined,
           body,
+          attachmentIds: attachmentIds.length ? attachmentIds : undefined,
           createdAt: new Date().toISOString(),
           failed: true,
         },
@@ -586,6 +698,7 @@ export default function ChatWorkspace() {
         body: item.body,
         clientMessageId: item.clientMessageId,
         ...(item.threadRootId ? { threadRootId: item.threadRootId } : {}),
+        ...(item.attachmentIds?.length ? { attachmentIds: item.attachmentIds } : {}),
       });
       setOutbox((current) => current.filter((entry) => entry.clientMessageId !== item.clientMessageId));
       if (item.channelId === activeIdRef.current) {
@@ -658,6 +771,17 @@ export default function ChatWorkspace() {
       const token = await tokenOrThrow();
       await toggleChatPin(token, orgId as string, messageId);
       await reloadActive();
+    } catch (err) {
+      setError(errorMessage(err));
+    }
+  };
+
+  const saveAsNote = async (messageId: string) => {
+    try {
+      const token = await tokenOrThrow();
+      const note = await createChatNoteFromMessage(token, orgId as string, messageId);
+      setNotice(`Saved to Notes: ${note.title}`);
+      setTimeout(() => setNotice(null), 4000);
     } catch (err) {
       setError(errorMessage(err));
     }
@@ -793,6 +917,35 @@ export default function ChatWorkspace() {
     }
   };
 
+  const pickAttachments = async (files: FileList | null) => {
+    if (!files || files.length === 0 || !activeId) return;
+    if (pendingAttachments.length + files.length > 4) {
+      setError('You can attach up to 4 images per message.');
+      return;
+    }
+    setUploading(true);
+    try {
+      const token = await tokenOrThrow();
+      for (const file of Array.from(files)) {
+        const prepared = await prepareChatImage(file);
+        const uploaded = await uploadChatAttachment(
+          token,
+          orgId as string,
+          activeId,
+          prepared.blob,
+          prepared.fileName,
+        );
+        setPendingAttachments((current) => [...current, uploaded]);
+      }
+      setError(null);
+    } catch (err) {
+      setError(errorMessage(err));
+    } finally {
+      setUploading(false);
+      if (fileInputRef.current) fileInputRef.current.value = '';
+    }
+  };
+
   const notifyTyping = () => {
     if (!activeId || Date.now() - lastTypingRef.current < 4000) return;
     lastTypingRef.current = Date.now();
@@ -913,9 +1066,12 @@ export default function ChatWorkspace() {
           {!deleted && message.attachments.length > 0 && (
             <div className="mt-1 flex flex-wrap gap-1 text-xs">
               {message.attachments.map((attachment) => (
-                <span key={attachment.id} className="rounded-lg border border-[var(--color-border)] px-2 py-1">
-                  {attachment.fileName}
-                </span>
+                <ChatAttachmentImage
+                  key={attachment.id}
+                  attachmentId={attachment.id}
+                  fileName={attachment.fileName}
+                  orgId={orgId as string}
+                />
               ))}
             </div>
           )}
@@ -939,6 +1095,9 @@ export default function ChatWorkspace() {
                   <Pin size={12} />
                 </button>
               )}
+              <button type="button" onClick={() => void saveAsNote(message.id)} className="rounded-md px-1 py-0.5 hover:bg-[var(--color-bg-surface)]" aria-label="Save as note">
+                <FileText size={12} />
+              </button>
               {mine && (
                 <>
                   <button type="button" onClick={() => startEdit(message)} className="rounded-md px-1 py-0.5 hover:bg-[var(--color-bg-surface)]" aria-label="Edit message">
@@ -990,8 +1149,57 @@ export default function ChatWorkspace() {
             </button>
           ))}
         </div>
+        <div className="px-2 pb-2">
+          <input
+            value={searchQuery}
+            onChange={(event) => setSearchQuery(event.target.value)}
+            placeholder="Search messages…"
+            aria-label="Search messages"
+            className="w-full rounded-lg border border-[var(--color-border)] bg-[var(--color-bg-base)] px-3 py-2 text-xs"
+          />
+        </div>
         {error && <div role="alert" className="mx-2 mb-2 rounded-lg bg-red-50 px-2 py-1 text-xs text-red-600">{error}</div>}
+        {notice && (
+          <div className="mx-2 mb-2 rounded-lg bg-emerald-50 px-2 py-1 text-xs text-emerald-700">
+            {notice}
+          </div>
+        )}
         <div className="min-h-0 flex-1 overflow-y-auto px-2 pb-2">
+          {searchMode && (
+            <div className="space-y-1 p-1">
+              {searching && (
+                <p className="p-2 text-xs text-[var(--color-text-muted)]">Searching…</p>
+              )}
+              {!searching && searchResults.length === 0 && (
+                <p className="p-2 text-xs text-[var(--color-text-muted)]">
+                  No messages found in your chats.
+                </p>
+              )}
+              {searchResults.map((result) => (
+                <button
+                  key={result.id}
+                  type="button"
+                  onClick={() => {
+                    setSearchQuery('');
+                    setSearchResults([]);
+                    void openChat(result.channelId);
+                  }}
+                  className="block w-full rounded-lg p-2 text-left hover:bg-[var(--color-bg-base)]"
+                >
+                  <span className="block text-[11px] font-semibold text-[var(--color-text-secondary)]">
+                    {result.channelType === 'CHANNEL'
+                      ? `#${result.channelName ?? 'channel'}`
+                      : 'Direct message'}{' '}
+                    · {result.authorName ?? 'Teammate'}
+                  </span>
+                  <span className="block truncate text-xs text-[var(--color-text-primary)]">
+                    {result.body}
+                  </span>
+                </button>
+              ))}
+            </div>
+          )}
+          <div className={searchMode ? 'hidden' : ''}>
           {chatsLoading && <div className="p-4 text-sm text-[var(--color-text-muted)]">Loading chats…</div>}
           {!chatsLoading && filteredChats.length === 0 && (
             <p className="p-4 text-sm text-[var(--color-text-muted)]">No chats here yet.</p>
@@ -1034,6 +1242,7 @@ export default function ChatWorkspace() {
               </button>
             );
           })}
+          </div>
         </div>
       </aside>
 
@@ -1134,9 +1343,53 @@ export default function ChatWorkspace() {
                   <button type="button" className="underline" onClick={() => setMentionIds([])}>clear</button>
                 </p>
               )}
+              {pendingAttachments.length > 0 && (
+                <div className="mb-1 flex flex-wrap gap-1">
+                  {pendingAttachments.map((attachment) => (
+                    <span
+                      key={attachment.id}
+                      className="inline-flex items-center gap-1 rounded-lg border border-[var(--color-border)] px-2 py-1 text-xs"
+                    >
+                      {attachment.fileName}
+                      <button
+                        type="button"
+                        aria-label={`Remove ${attachment.fileName}`}
+                        onClick={() =>
+                          setPendingAttachments((current) =>
+                            current.filter((item) => item.id !== attachment.id),
+                          )
+                        }
+                      >
+                        <X size={12} />
+                      </button>
+                    </span>
+                  ))}
+                </div>
+              )}
+              {uploading && (
+                <p className="mb-1 text-[11px] text-[var(--color-text-muted)]">Uploading image…</p>
+              )}
               <div className="flex items-end gap-1">
                 <button type="button" aria-label="Mention someone" onClick={() => setMentionPicker((open) => !open)} className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[var(--color-bg-base)] text-sm font-bold">
                   @
+                </button>
+                <input
+                  ref={fileInputRef}
+                  type="file"
+                  accept="image/jpeg,image/png,image/webp"
+                  multiple
+                  className="hidden"
+                  aria-label="Attach photo"
+                  onChange={(event) => void pickAttachments(event.target.files)}
+                />
+                <button
+                  type="button"
+                  aria-label="Attach photo"
+                  disabled={uploading || pendingAttachments.length >= 4}
+                  onClick={() => fileInputRef.current?.click()}
+                  className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[var(--color-bg-base)] disabled:opacity-40"
+                >
+                  <ImagePlus size={16} />
                 </button>
                 <textarea
                   value={draft}

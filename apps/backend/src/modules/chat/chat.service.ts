@@ -19,6 +19,7 @@ import {
 } from '../../core/constants/permissions.constant';
 import { ChatRealtimeService, ChatEventEnvelope } from './chat-realtime.service';
 import { NotificationsService } from '../notifications/notifications.service';
+import { NotesService } from '../notes/notes.service';
 import {
   ChatMemberSettingsDto,
   CreateChatChannelDto,
@@ -27,6 +28,7 @@ import {
   SendChatMessageDto,
   UpdateChatChannelDto,
 } from './dto/chat.dto';
+import { randomUUID } from 'crypto';
 
 const PAGE_DEFAULT = 30;
 const PAGE_MAX = 100;
@@ -70,6 +72,7 @@ export class ChatService {
     private readonly prisma: PrismaService,
     private readonly realtime: ChatRealtimeService,
     private readonly notifications: NotificationsService,
+    private readonly notes: NotesService,
   ) {}
 
   // ── Membership / permission helpers ───────────────────────────────────────
@@ -924,6 +927,213 @@ export class ChatService {
     return view;
   }
 
+  // ── Attachments (Layer 6) ─────────────────────────────────────────────────
+
+  async uploadAttachment(
+    organizationId: string,
+    userId: string,
+    channelId: string,
+    file: {
+      originalname: string;
+      mimetype: string;
+      size: number;
+      buffer: Buffer;
+    },
+  ) {
+    await this.membershipOrThrow(organizationId, userId, channelId);
+    if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.mimetype)) {
+      throw new BadRequestException('Only JPEG, PNG or WebP images are allowed');
+    }
+    if (!file.buffer || file.size <= 0) {
+      throw new BadRequestException('The image is empty');
+    }
+    if (file.size > 4 * 1024 * 1024) {
+      throw new BadRequestException('Images must be 4 MB or smaller');
+    }
+    const safeName = Array.from(file.originalname || 'photo')
+      .filter((character) => character.charCodeAt(0) >= 32)
+      .join('')
+      .slice(0, 180);
+    const storageKey = `${organizationId}/${randomUUID()}`;
+    const attachment = await this.prisma.db.chatAttachment.create({
+      data: {
+        organizationId,
+        uploaderId: userId,
+        fileName: safeName,
+        mimeType: file.mimetype,
+        size: file.size,
+        storageKey,
+      },
+    });
+    try {
+      await this.prisma.db.chatAttachmentBlob.create({
+        data: { key: storageKey, data: new Uint8Array(file.buffer) },
+      });
+    } catch (error) {
+      await this.prisma.db.chatAttachment
+        .delete({ where: { id: attachment.id } })
+        .catch(() => undefined);
+      throw error;
+    }
+    return {
+      id: attachment.id,
+      fileName: attachment.fileName,
+      mimeType: attachment.mimeType,
+      size: attachment.size,
+    };
+  }
+
+  async getAttachmentContent(
+    organizationId: string,
+    userId: string,
+    attachmentId: string,
+  ) {
+    const attachment = await this.prisma.db.chatAttachment.findFirst({
+      where: { id: attachmentId, organizationId },
+    });
+    if (!attachment) throw new NotFoundException('Attachment not found');
+    if (attachment.messageId) {
+      const message = await this.prisma.db.chatMessage.findFirst({
+        where: { id: attachment.messageId, organizationId },
+        select: { channelId: true, deletedAt: true },
+      });
+      if (!message || message.deletedAt) {
+        throw new NotFoundException('Attachment not found');
+      }
+      await this.membershipOrThrow(organizationId, userId, message.channelId);
+    } else if (attachment.uploaderId !== userId) {
+      // An unlinked (not yet sent) upload is visible only to its uploader.
+      throw new NotFoundException('Attachment not found');
+    }
+    const blob = await this.prisma.db.chatAttachmentBlob.findUnique({
+      where: { key: attachment.storageKey },
+    });
+    if (!blob) throw new NotFoundException('Attachment not found');
+    return {
+      data: Buffer.from(blob.data),
+      mimeType: attachment.mimeType,
+      fileName: attachment.fileName,
+    };
+  }
+
+  /**
+   * Search messages in chats the caller belongs to. PostgreSQL full-text with
+   * the `simple` configuration (handles mixed English/Swahili text). The join
+   * on chat_members is the privacy boundary: a DM or private channel the user
+   * is not in can never match. Deleted messages are excluded and group-DM
+   * history is limited to messages from the caller's join time.
+   */
+  async searchMessages(
+    organizationId: string,
+    userId: string,
+    rawQuery: string,
+    limit = 30,
+  ) {
+    const query = (rawQuery ?? '').trim();
+    if (query.length < 2) return { query, results: [] };
+    const capped = Math.min(Math.max(1, limit), 50);
+    const rows = await this.prisma.db.$queryRaw<
+      Array<{
+        id: string;
+        channelId: string;
+        channelName: string | null;
+        channelType: string;
+        seq: number;
+        body: string;
+        authorId: string | null;
+        authorName: string | null;
+        createdAt: Date;
+      }>
+    >`
+      SELECT m.id,
+             m.channel_id AS "channelId",
+             c.name AS "channelName",
+             c.type::text AS "channelType",
+             m.seq,
+             m.body,
+             m.author_id AS "authorId",
+             u.name AS "authorName",
+             m.created_at AS "createdAt"
+      FROM chat_messages m
+      JOIN chat_channels c ON c.id = m.channel_id AND c.organization_id = ${organizationId}
+      JOIN chat_members cm ON cm.channel_id = m.channel_id
+        AND cm.user_id = ${userId} AND cm.organization_id = ${organizationId}
+      LEFT JOIN users u ON u.id = m.author_id
+      WHERE m.organization_id = ${organizationId}
+        AND m.deleted_at IS NULL
+        AND (c.type <> 'GROUP_DM' OR m.created_at >= cm.joined_at)
+        AND to_tsvector('simple', m.body) @@ websearch_to_tsquery('simple', ${query})
+      ORDER BY m.created_at DESC
+      LIMIT ${capped}
+    `;
+    return {
+      query,
+      results: rows.map((row) => ({
+        id: row.id,
+        channelId: row.channelId,
+        channelName: row.channelName,
+        channelType: row.channelType,
+        seq: row.seq,
+        body: row.body.slice(0, 280),
+        authorId: row.authorId,
+        authorName: row.authorName,
+        createdAt: row.createdAt,
+      })),
+    };
+  }
+
+  /**
+   * Layer 8 — turn a chat message (or a thread reply) into a Note. The note
+   * carries the message body, the author/channel context and any list lines
+   * as a checklist. The original message stays untouched; the event records
+   * the link for anyone reviewing the chat.
+   */
+  async createNoteFromMessage(
+    organizationId: string,
+    userId: string,
+    messageId: string,
+  ) {
+    const message = await this.prisma.db.chatMessage.findFirst({
+      where: { id: messageId, organizationId },
+    });
+    if (!message) throw new NotFoundException('Message not found');
+    const membership = await this.membershipOrThrow(
+      organizationId,
+      userId,
+      message.channelId,
+    );
+    if (message.deletedAt) throw new BadRequestException('Message was deleted');
+    const channel = membership.channel;
+    const author = message.authorId
+      ? await this.prisma.db.user.findUnique({
+          where: { id: message.authorId },
+          select: { name: true },
+        })
+      : null;
+    const lines = message.body.split('\n').map((line) => line.trim());
+    const firstLine = lines.find(Boolean) ?? 'Chat message';
+    const checklistItems = lines
+      .filter((line) => /^([-*•]|\d+[.)])\s+/.test(line))
+      .map((line) => line.replace(/^([-*•]|\d+[.)])\s+/, '').trim())
+      .filter(Boolean)
+      .map((text) => ({ text }));
+    const channelLabel =
+      channel.type === 'CHANNEL' ? `#${channel.name ?? 'channel'}` : 'a direct message';
+    const content = `From ${channelLabel} — ${author?.name ?? 'HisaFlow'}:\n\n${message.body}\n\nOpen the conversation: /chat?c=${channel.id}`;
+    const note = await this.notes.create(organizationId, userId, {
+      title: firstLine.slice(0, 80),
+      content,
+      ...(checklistItems.length > 0 ? { checklistItems } : {}),
+    });
+    await this.recordAndPublish(organizationId, channel.id, 'message.note_created', {
+      channelId: channel.id,
+      messageId,
+      noteId: note.id,
+      userId,
+    });
+    return { noteId: note.id, title: note.title };
+  }
+
   async sendMessage(
     organizationId: string,
     userId: string,
@@ -1028,6 +1238,25 @@ export class ChatService {
             : undefined,
         },
       });
+
+      const attachmentIds = [...new Set(dto.attachmentIds ?? [])];
+      if (attachmentIds.length > 0) {
+        const linked = await tx.chatAttachment.updateMany({
+          where: {
+            id: { in: attachmentIds },
+            organizationId,
+            uploaderId: userId,
+            messageId: null,
+            createdAt: { gte: new Date(Date.now() - 60 * 60 * 1000) },
+          },
+          data: { messageId: created.id },
+        });
+        if (linked.count !== attachmentIds.length) {
+          throw new BadRequestException(
+            'One or more attachments are not available',
+          );
+        }
+      }
 
       if (rootId) {
         await tx.chatMessage.update({

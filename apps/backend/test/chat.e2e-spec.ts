@@ -798,4 +798,203 @@ describe('Team Chat (e2e, real Postgres)', () => {
       channelId,
     );
   });
+
+  it('stores chat images privately and links them to an authorised message', async () => {
+    await enableChat();
+    const orgA = await seedOrg('FilesA', ['OWNER', 'STAFF']);
+    const orgB = await seedOrg('FilesB', ['OWNER']);
+    const created = await createChannel(orgA.org.id, orgA.owner.id, {
+      name: 'photos',
+      memberIds: [orgA.users[1].id],
+    });
+    const channelId = created.body.id as string;
+    const uploadHeaders = (userId: string, orgId: string) => ({
+      'x-test-user-id': userId,
+      'x-organization-id': orgId,
+    });
+
+    const form = new FormData();
+    form.append(
+      'file',
+      new Blob([new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])], {
+        type: 'image/png',
+      }),
+      'receipt.png',
+    );
+    const upload = await fetch(
+      `${baseUrl(app)}/chat/channels/${channelId}/attachments`,
+      {
+        method: 'POST',
+        headers: uploadHeaders(orgA.users[1].id, orgA.org.id),
+        body: form,
+      },
+    );
+    expect(upload.status).toBe(201);
+    const uploaded = (await upload.json()) as {
+      id: string;
+      fileName: string;
+      mimeType: string;
+      size: number;
+    };
+    expect(uploaded).toMatchObject({
+      fileName: 'receipt.png',
+      mimeType: 'image/png',
+      size: 8,
+    });
+
+    // Before it is sent the upload belongs only to its uploader.
+    const uploaderRead = await fetch(
+      `${baseUrl(app)}/chat/attachments/${uploaded.id}/content`,
+      { headers: uploadHeaders(orgA.users[1].id, orgA.org.id) },
+    );
+    expect(uploaderRead.status).toBe(200);
+    expect(uploaderRead.headers.get('content-type')).toContain('image/png');
+    expect((await uploaderRead.arrayBuffer()).byteLength).toBe(8);
+    const ownerBefore = await fetch(
+      `${baseUrl(app)}/chat/attachments/${uploaded.id}/content`,
+      { headers: uploadHeaders(orgA.owner.id, orgA.org.id) },
+    );
+    expect(ownerBefore.status).toBe(404);
+
+    const sent = await call(
+      orgA.org.id,
+      orgA.users[1].id,
+      `/chat/channels/${channelId}/messages`,
+      {
+        method: 'POST',
+        body: { body: 'Here is the receipt', attachmentIds: [uploaded.id] },
+      },
+    );
+    expect(sent.status).toBe(201);
+    expect(sent.body.attachments).toEqual([
+      {
+        id: uploaded.id,
+        fileName: 'receipt.png',
+        mimeType: 'image/png',
+        size: 8,
+        width: null,
+        height: null,
+      },
+    ]);
+
+    // Once linked, channel members can read it; other orgs cannot.
+    const ownerRead = await fetch(
+      `${baseUrl(app)}/chat/attachments/${uploaded.id}/content`,
+      { headers: uploadHeaders(orgA.owner.id, orgA.org.id) },
+    );
+    expect(ownerRead.status).toBe(200);
+    const otherOrgRead = await fetch(
+      `${baseUrl(app)}/chat/attachments/${uploaded.id}/content`,
+      { headers: uploadHeaders(orgB.owner.id, orgB.org.id) },
+    );
+    expect(otherOrgRead.status).toBe(404);
+
+    const badForm = new FormData();
+    badForm.append('file', new Blob(['hello'], { type: 'text/plain' }), 'note.txt');
+    const bad = await fetch(
+      `${baseUrl(app)}/chat/channels/${channelId}/attachments`,
+      {
+        method: 'POST',
+        headers: uploadHeaders(orgA.users[1].id, orgA.org.id),
+        body: badForm,
+      },
+    );
+    expect(bad.status).toBe(400);
+  });
+
+  it('searches only the chats the caller belongs to and hides deleted messages', async () => {
+    await enableChat();
+    const orgA = await seedOrg('SearchA', ['OWNER', 'STAFF', 'STAFF']);
+    const [owner, staff, otherStaff] = orgA.users;
+    const orgB = await seedOrg('SearchB', ['OWNER']);
+    const created = await createChannel(orgA.org.id, owner.id, {
+      name: 'field',
+      memberIds: [staff.id],
+    });
+    const channelId = created.body.id as string;
+    const message = await call(
+      orgA.org.id,
+      staff.id,
+      `/chat/channels/${channelId}/messages`,
+      { method: 'POST', body: { body: 'The generator needs diesel before Friday' } },
+    );
+
+    const found = await call(orgA.org.id, owner.id, '/chat/search?q=generator');
+    expect(found.status).toBe(200);
+    expect(
+      found.body.results.some((row: { id: string }) => row.id === message.body.id),
+    ).toBe(true);
+
+    const nonMember = await call(
+      orgA.org.id,
+      otherStaff.id,
+      '/chat/search?q=generator',
+    );
+    expect(
+      nonMember.body.results.some(
+        (row: { id: string }) => row.id === message.body.id,
+      ),
+    ).toBe(false);
+
+    const otherOrg = await call(
+      orgB.org.id,
+      orgB.owner.id,
+      '/chat/search?q=generator',
+    );
+    expect(otherOrg.body.results).toEqual([]);
+
+    await call(orgA.org.id, owner.id, `/chat/messages/${message.body.id}`, {
+      method: 'DELETE',
+    });
+    const afterDelete = await call(
+      orgA.org.id,
+      owner.id,
+      '/chat/search?q=generator',
+    );
+    expect(
+      afterDelete.body.results.some(
+        (row: { id: string }) => row.id === message.body.id,
+      ),
+    ).toBe(false);
+  });
+
+  it('turns a chat message into a note, carrying list lines as a checklist', async () => {
+    await enableChat();
+    const { org, users } = await seedOrg('ToNote', ['OWNER', 'STAFF']);
+    const [owner, staff] = users;
+    const created = await createChannel(org.id, owner.id, {
+      name: 'maintenance',
+      memberIds: [staff.id],
+    });
+    const channelId = created.body.id as string;
+    const message = await call(
+      org.id,
+      staff.id,
+      `/chat/channels/${channelId}/messages`,
+      {
+        method: 'POST',
+        body: { body: '- buy diesel\n- check generator\nCall the supplier' },
+      },
+    );
+    const result = await call(
+      org.id,
+      owner.id,
+      `/chat/messages/${message.body.id}/to-note`,
+      { method: 'POST' },
+    );
+    expect(result.status).toBe(201);
+    expect(result.body.noteId).toBeTruthy();
+    const note = await prisma.db.note.findUniqueOrThrow({
+      where: { id: result.body.noteId },
+      include: { checklistItems: { orderBy: { order: 'asc' } } },
+    });
+    expect(note.organizationId).toBe(org.id);
+    expect(note.authorId).toBe(owner.id);
+    expect(note.content).toContain('Call the supplier');
+    expect(note.content).toContain(`/chat?c=${channelId}`);
+    expect(note.checklistItems.map((item) => item.text)).toEqual([
+      'buy diesel',
+      'check generator',
+    ]);
+  });
 });
