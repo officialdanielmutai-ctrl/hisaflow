@@ -13,6 +13,17 @@ Update this file after every meaningful implementation change.
 
 ## Completed
 
+- **2026-12-24 (post-rollout fix) — Chat Internal Server Error: production was
+  missing the chat tables.**
+  - After enabling `team_chat` globally, the chat screen 500'd. Read-only prod
+    check: `pg_tables like 'chat%'` returned 0; production `_prisma_migrations`
+    only has 3 old rows (incomplete), so `prisma migrate deploy` was NOT used.
+  - Applied the five additive chat migration SQLs directly to production in one
+    transaction (`…000000_add_team_chat`, `…000200_add_chat_sections`,
+    `…000300_add_chat_preferences`, `…000400_add_chat_rate_counters`,
+    `…000500_add_chat_retention`; CREATE TABLE/INDEX/FK only). Verified 18
+    `chat*` tables and Prisma queries for all chat models; flag still GLOBAL
+    enabled 100%. Docs: PROGRESS §Post-rollout fix, FOUND_ISSUES F11.
 - **2026-12-24 (post-build) — Team Chat test rollout enabled globally.**
   Production `feature_flags` row upserted: `team_chat` / `GLOBAL` / scope_value
   `''` / enabled `true` / rollout 100% / updatedBy `chat-test-rollout` (verified
