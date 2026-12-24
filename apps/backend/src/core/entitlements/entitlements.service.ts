@@ -206,8 +206,10 @@ export class EntitlementsService {
       case TierFeature.InventoryIntelligence:
       case TierFeature.FinanceTrends:
         return 'forecasting';
-      case TierFeature.TaxReconciliation:
-        return 'reconciliation';
+    case TierFeature.TaxReconciliation:
+      return 'reconciliation';
+    case TierFeature.TeamChat:
+      return 'chat';
       case TierFeature.MultiLocation:
         return 'multi-location';
       default:
@@ -224,8 +226,10 @@ export class EntitlementsService {
         return 'Multiple locations are a Growth feature.';
       case TierFeature.RolePermissions:
         return 'Role-based permissions are a Team feature.';
-      case TierFeature.TaxReconciliation:
-        return 'Reconciliation is a Team feature.';
+    case TierFeature.TaxReconciliation:
+      return 'Reconciliation is a Team feature.';
+    case TierFeature.TeamChat:
+      return 'Team chat is a Team feature.';
       default:
         return `This feature requires the ${minimum.charAt(0)}${minimum
           .slice(1)

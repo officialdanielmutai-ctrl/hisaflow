@@ -45,6 +45,7 @@ import { WorkspaceModule } from './modules/workspace/workspace.module';
 import { DataExportModule } from './modules/data-export/data-export.module';
 // ── Voice STT ────────────────────────────────────────────────────────────────
 import { VoiceModule } from './modules/voice/voice.module';
+import { ChatModule } from './modules/chat/chat.module';
 
 @Module({
   imports: [
@@ -88,9 +89,10 @@ import { VoiceModule } from './modules/voice/voice.module';
     DataExportModule,
     // Voice STT
     VoiceModule,
+    // Team Chat (behind the team_chat flag + Team tier)
+    ChatModule,
   ],
   controllers: [AppController],
   providers: [AppService],
 })
 export class AppModule {}
-

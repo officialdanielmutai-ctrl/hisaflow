@@ -1,0 +1,1363 @@
+import {
+  BadRequestException,
+  ForbiddenException,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
+import {
+  ChatChannel,
+  ChatChannelType,
+  ChatMember,
+  ChatMessage,
+  ChatVisibility,
+  Prisma,
+} from '@prisma/client';
+import { PrismaService } from '../../infrastructure/prisma.service';
+import {
+  AppPermission,
+  computeEffectivePermissions,
+} from '../../core/constants/permissions.constant';
+import { ChatRealtimeService, ChatEventEnvelope } from './chat-realtime.service';
+import {
+  CreateChatChannelDto,
+  CreateChatDmDto,
+  EditChatMessageDto,
+  SendChatMessageDto,
+} from './dto/chat.dto';
+
+const PAGE_DEFAULT = 30;
+const PAGE_MAX = 100;
+const GROUP_DM_MAX_OTHERS = 14;
+const BODY_MAX = 4000;
+
+export interface ChatMessageView {
+  id: string;
+  channelId: string;
+  seq: number;
+  body: string | null;
+  authorId: string | null;
+  authorName: string | null;
+  threadRootId: string | null;
+  alsoSentToChannel: boolean;
+  mentionsChannel: boolean;
+  mentionUserIds: string[];
+  reactions: Array<{ emoji: string; count: number; reactedByMe: boolean }>;
+  attachments: Array<{
+    id: string;
+    fileName: string;
+    mimeType: string;
+    size: number;
+    width: number | null;
+    height: number | null;
+  }>;
+  linkedRecords: Array<{ recordKind: string; recordId: string }>;
+  savedByMe: boolean;
+  pinned: boolean;
+  editedAt: Date | null;
+  deletedAt: Date | null;
+  replyCount: number;
+  lastReplyAt: Date | null;
+  createdAt: Date;
+  clientMessageId: string | null;
+}
+
+@Injectable()
+export class ChatService {
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly realtime: ChatRealtimeService,
+  ) {}
+
+  // ── Membership / permission helpers ───────────────────────────────────────
+
+  private async getOrgMembership(organizationId: string, userId: string) {
+    const membership = await this.prisma.db.orgMembership.findFirst({
+      where: { organizationId, userId },
+      select: { role: true, grantedPermissions: true, revokedPermissions: true },
+    });
+    if (!membership) {
+      throw new ForbiddenException('No membership found for this organization');
+    }
+    return membership;
+  }
+
+  async assertCanManageChat(
+    organizationId: string,
+    userId: string,
+  ): Promise<void> {
+    const membership = await this.getOrgMembership(organizationId, userId);
+    const permissions = computeEffectivePermissions(
+      membership.role,
+      membership.grantedPermissions,
+      membership.revokedPermissions,
+    );
+    if (!permissions.includes(AppPermission.canManageChat)) {
+      throw new ForbiddenException('You cannot manage chat channels');
+    }
+  }
+
+  private async membershipOrThrow(
+    organizationId: string,
+    userId: string,
+    channelId: string,
+  ): Promise<ChatMember & { channel: ChatChannel }> {
+    const membership = await this.prisma.db.chatMember.findFirst({
+      where: { organizationId, userId, channelId },
+      include: { channel: true },
+    });
+    if (!membership) {
+      // Deliberately do not reveal whether the channel exists.
+      throw new NotFoundException('Chat not found');
+    }
+    return membership;
+  }
+
+  // ── #general (auto-provisioned for existing and new orgs) ──────────────────
+
+  async ensureGeneral(
+    organizationId: string,
+    userId: string,
+  ): Promise<ChatChannel> {
+    let channel = await this.prisma.db.chatChannel.findFirst({
+      where: { organizationId, systemKey: 'general' },
+    });
+    if (!channel) {
+      try {
+        channel = await this.prisma.db.chatChannel.create({
+          data: {
+            organizationId,
+            type: ChatChannelType.CHANNEL,
+            visibility: ChatVisibility.PUBLIC,
+            name: 'general',
+            slug: 'general',
+            topic: 'Company-wide updates',
+            isSystem: true,
+            systemKey: 'general',
+            createdById: null,
+          },
+        });
+      } catch (error) {
+        // Two concurrent first-visits can race on the unique (org, systemKey).
+        if (
+          error instanceof Prisma.PrismaClientKnownRequestError &&
+          error.code === 'P2002'
+        ) {
+          channel = await this.prisma.db.chatChannel.findFirst({
+            where: { organizationId, systemKey: 'general' },
+          });
+        } else {
+          throw error;
+        }
+      }
+    }
+    if (!channel) {
+      throw new NotFoundException('Chat not found');
+    }
+
+    await this.prisma.db.chatMember.upsert({
+      where: { channelId_userId: { channelId: channel.id, userId } },
+      update: {},
+      create: { organizationId, channelId: channel.id, userId },
+    });
+    return channel;
+  }
+
+  // ── Chat list ───────────────────────────────────────────────────────────────
+
+  private async followedRootIds(organizationId: string, userId: string) {
+    const follows = await this.prisma.db.chatThreadFollow.findMany({
+      where: { organizationId, userId },
+      select: { threadRootId: true },
+    });
+    return follows.map((row) => row.threadRootId);
+  }
+
+  private async unreadCount(
+    organizationId: string,
+    channelId: string,
+    userId: string,
+    lastReadSeq: number,
+    followedRootIds: string[],
+    joinedAt?: Date,
+  ): Promise<number> {
+    const where: Prisma.ChatMessageWhereInput = {
+      organizationId,
+      channelId,
+      seq: { gt: lastReadSeq },
+      deletedAt: null,
+      authorId: { not: userId },
+      OR: [
+        { threadRootId: null },
+        ...(followedRootIds.length > 0
+          ? [{ threadRootId: { in: followedRootIds } }]
+          : []),
+      ],
+      ...(joinedAt ? { createdAt: { gte: joinedAt } } : {}),
+    };
+    return this.prisma.db.chatMessage.count({ where });
+  }
+
+  private async mentionUnreadCount(
+    organizationId: string,
+    channelId: string,
+    userId: string,
+    lastReadSeq: number,
+    joinedAt?: Date,
+  ): Promise<number> {
+    return this.prisma.db.chatMention.count({
+      where: {
+        organizationId,
+        userId,
+        message: {
+          organizationId,
+          channelId,
+          seq: { gt: lastReadSeq },
+          deletedAt: null,
+          ...(joinedAt ? { createdAt: { gte: joinedAt } } : {}),
+        },
+      },
+    });
+  }
+
+  private async memberDirectory(userIds: string[]) {
+    if (userIds.length === 0) return new Map<string, string | null>();
+    const users = await this.prisma.db.user.findMany({
+      where: { id: { in: userIds } },
+      select: { id: true, name: true },
+    });
+    return new Map(users.map((user) => [user.id, user.name]));
+  }
+
+  async listChats(organizationId: string, userId: string) {
+    await this.ensureGeneral(organizationId, userId);
+
+    const memberships = await this.prisma.db.chatMember.findMany({
+      where: { organizationId, userId },
+      include: {
+        channel: {
+          include: { _count: { select: { members: true } } },
+        },
+      },
+    });
+    const active = memberships.filter(
+      (member) => member.channel.archivedAt === null,
+    );
+    const followedRootIds = await this.followedRootIds(organizationId, userId);
+
+    const dmChannels = active.filter(
+      (member) => member.channel.type !== ChatChannelType.CHANNEL,
+    );
+    const dmMembers = dmChannels.length
+      ? await this.prisma.db.chatMember.findMany({
+          where: { channelId: { in: dmChannels.map((m) => m.channelId) } },
+          select: { channelId: true, userId: true },
+        })
+      : [];
+    const userIdsForDms = [...new Set(dmMembers.map((m) => m.userId))];
+    const names = await this.memberDirectory([
+      ...new Set([
+        ...userIdsForDms,
+        ...(dmMembers.length > 0 ? [userId] : []),
+      ]),
+    ]);
+
+    const lastMessageAuthors: string[] = [];
+    const lastMessages = new Map<
+      string,
+      {
+        id: string;
+        seq: number;
+        body: string | null;
+        authorId: string | null;
+        createdAt: Date;
+        deletedAt: Date | null;
+      }
+    >();
+    const unreadCounts = new Map<string, number>();
+    const mentionCounts = new Map<string, number>();
+
+    await Promise.all(
+      active.map(async (member) => {
+        const channel = member.channel;
+        const joinedFilter =
+          channel.type === ChatChannelType.GROUP_DM
+            ? { createdAt: { gte: member.joinedAt } }
+            : {};
+        const last = await this.prisma.db.chatMessage.findFirst({
+          where: {
+            organizationId,
+            channelId: channel.id,
+            threadRootId: null,
+            ...joinedFilter,
+          },
+          orderBy: { seq: 'desc' },
+          select: {
+            id: true,
+            seq: true,
+            body: true,
+            authorId: true,
+            createdAt: true,
+            deletedAt: true,
+          },
+        });
+        if (last) {
+          lastMessages.set(channel.id, last);
+          if (last.authorId) lastMessageAuthors.push(last.authorId);
+        }
+        const [unread, mentions] = await Promise.all([
+          this.unreadCount(
+            organizationId,
+            channel.id,
+            userId,
+            member.lastReadSeq,
+            followedRootIds,
+            channel.type === ChatChannelType.GROUP_DM
+              ? member.joinedAt
+              : undefined,
+          ),
+          this.mentionUnreadCount(
+            organizationId,
+            channel.id,
+            userId,
+            member.lastReadSeq,
+            channel.type === ChatChannelType.GROUP_DM
+              ? member.joinedAt
+              : undefined,
+          ),
+        ]);
+        unreadCounts.set(channel.id, unread);
+        mentionCounts.set(channel.id, mentions);
+      }),
+    );
+
+    const authorNames = await this.memberDirectory([
+      ...new Set(lastMessageAuthors.filter((id) => !names.has(id))),
+    ]);
+    const dmMembersByChannel = new Map<
+      string,
+      Array<{ userId: string; name: string | null }>
+    >();
+    for (const row of dmMembers) {
+      const entry = dmMembersByChannel.get(row.channelId) ?? [];
+      entry.push({ userId: row.userId, name: names.get(row.userId) ?? null });
+      dmMembersByChannel.set(row.channelId, entry);
+    }
+
+    const chats = active.map((member) => {
+      const channel = member.channel;
+      const last = lastMessages.get(channel.id) ?? null;
+      return {
+        id: channel.id,
+        type: channel.type,
+        visibility: channel.visibility,
+        name: channel.name,
+        slug: channel.slug,
+        topic: channel.topic,
+        isSystem: channel.isSystem,
+        systemKey: channel.systemKey,
+        allowChannelMention: channel.allowChannelMention,
+        archivedAt: channel.archivedAt,
+        createdAt: channel.createdAt,
+        updatedAt: channel.updatedAt,
+        memberCount: channel._count.members,
+        dmMembers:
+          channel.type !== ChatChannelType.CHANNEL
+            ? (dmMembersByChannel.get(channel.id) ?? []).filter(
+                (row) => row.userId !== userId,
+              )
+            : undefined,
+        unreadCount: unreadCounts.get(channel.id) ?? 0,
+        mentionCount: mentionCounts.get(channel.id) ?? 0,
+        notificationLevel: member.notificationLevel,
+        mutedUntil: member.mutedUntil,
+        pinnedAt: member.pinnedAt,
+        closedAt: member.closedAt,
+        lastReadSeq: member.lastReadSeq,
+        joinedAt: member.joinedAt,
+        lastMessage: last
+          ? {
+              id: last.id,
+              seq: last.seq,
+              body: last.deletedAt ? null : last.body,
+              authorId: last.authorId,
+              authorName: last.authorId
+                ? (authorNames.get(last.authorId) ??
+                  names.get(last.authorId) ??
+                  null)
+                : null,
+              createdAt: last.createdAt,
+              deletedAt: last.deletedAt,
+            }
+          : null,
+        lastMessageAt: last?.createdAt ?? channel.createdAt,
+      };
+    });
+
+    chats.sort((a, b) => {
+      const pin = (a.pinnedAt ? 0 : 1) - (b.pinnedAt ? 0 : 1);
+      if (pin !== 0) return pin;
+      return new Date(b.lastMessageAt).getTime() - new Date(a.lastMessageAt).getTime();
+    });
+    const latestEvent = await this.prisma.db.chatEvent.aggregate({
+      where: { organizationId },
+      _max: { id: true },
+    });
+    return { chats, lastEventId: latestEvent._max.id ?? 0 };
+  }
+
+  async listPublicChannels(organizationId: string, userId: string, q?: string) {
+    const search = q?.trim();
+    const channels = await this.prisma.db.chatChannel.findMany({
+      where: {
+        organizationId,
+        type: ChatChannelType.CHANNEL,
+        visibility: ChatVisibility.PUBLIC,
+        archivedAt: null,
+        members: { none: { userId } },
+        ...(search
+          ? {
+              OR: [
+                { name: { contains: search, mode: 'insensitive' as const } },
+                { topic: { contains: search, mode: 'insensitive' as const } },
+              ],
+            }
+          : {}),
+      },
+      include: { _count: { select: { members: true } } },
+      orderBy: { name: 'asc' },
+      take: 50,
+    });
+    return {
+      channels: channels.map((channel) => ({
+        id: channel.id,
+        name: channel.name,
+        slug: channel.slug,
+        topic: channel.topic,
+        memberCount: channel._count.members,
+      })),
+    };
+  }
+
+  async getChannel(organizationId: string, userId: string, channelId: string) {
+    const membership = await this.membershipOrThrow(
+      organizationId,
+      userId,
+      channelId,
+    );
+    const channel = membership.channel;
+    const members = await this.prisma.db.chatMember.findMany({
+      where: { channelId },
+      select: {
+        userId: true,
+        role: true,
+        notificationLevel: true,
+        pinnedAt: true,
+        closedAt: true,
+        joinedAt: true,
+        lastSeenAt: true,
+        lastReadSeq: true,
+      },
+    });
+    const names = await this.memberDirectory(members.map((m) => m.userId));
+    const followedRootIds = await this.followedRootIds(organizationId, userId);
+    const [unreadCount, mentionCount, pins] = await Promise.all([
+      this.unreadCount(
+        organizationId,
+        channelId,
+        userId,
+        membership.lastReadSeq,
+        followedRootIds,
+        channel.type === ChatChannelType.GROUP_DM
+          ? membership.joinedAt
+          : undefined,
+      ),
+      this.mentionUnreadCount(
+        organizationId,
+        channelId,
+        userId,
+        membership.lastReadSeq,
+        channel.type === ChatChannelType.GROUP_DM
+          ? membership.joinedAt
+          : undefined,
+      ),
+      this.prisma.db.chatPin.findMany({
+        where: { channelId },
+        orderBy: { createdAt: 'desc' },
+        select: { messageId: true, createdAt: true, createdById: true },
+      }),
+    ]);
+
+    return {
+      id: channel.id,
+      type: channel.type,
+      visibility: channel.visibility,
+      name: channel.name,
+      slug: channel.slug,
+      topic: channel.topic,
+      isSystem: channel.isSystem,
+      systemKey: channel.systemKey,
+      allowChannelMention: channel.allowChannelMention,
+      archivedAt: channel.archivedAt,
+      createdAt: channel.createdAt,
+      createdById: channel.createdById,
+      nextSeq: channel.nextSeq,
+      unreadCount,
+      mentionCount,
+      lastReadSeq: membership.lastReadSeq,
+      notificationLevel: membership.notificationLevel,
+      mutedUntil: membership.mutedUntil,
+      pinnedAt: membership.pinnedAt,
+      closedAt: membership.closedAt,
+      members: members.map((member) => ({
+        ...member,
+        name: names.get(member.userId) ?? null,
+        lastReadSeq: undefined,
+      })),
+      pinnedMessageIds: pins.map((pin) => pin.messageId),
+    };
+  }
+
+  private slugify(name: string): string {
+    const base = name
+      .trim()
+      .replace(/^#+/, '')
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-+|-+$/g, '')
+      .slice(0, 50);
+    return base || 'channel';
+  }
+
+  private async assertOrgMembers(organizationId: string, userIds: string[]) {
+    if (userIds.length === 0) return;
+    const rows = await this.prisma.db.orgMembership.findMany({
+      where: { organizationId, userId: { in: userIds } },
+      select: { userId: true },
+    });
+    const found = new Set(rows.map((row) => row.userId));
+    const missing = userIds.filter((id) => !found.has(id));
+    if (missing.length > 0) {
+      throw new BadRequestException('One or more users are not in this organization');
+    }
+  }
+
+  async createChannel(
+    organizationId: string,
+    userId: string,
+    dto: CreateChatChannelDto,
+  ) {
+    await this.assertCanManageChat(organizationId, userId);
+    const rawName = dto.name.trim().replace(/^#+/, '');
+    if (!rawName) throw new BadRequestException('Channel name is required');
+    const visibility = dto.visibility ?? ChatVisibility.PUBLIC;
+    const requested = [...new Set(dto.memberIds ?? [])].filter(
+      (id) => id !== userId,
+    );
+    await this.assertOrgMembers(organizationId, [userId, ...requested]);
+
+    let slug = this.slugify(rawName);
+    for (let attempt = 2; attempt < 50; attempt++) {
+      const collision = await this.prisma.db.chatChannel.findFirst({
+        where: { organizationId, slug },
+        select: { id: true },
+      });
+      if (!collision) break;
+      slug = `${this.slugify(rawName)}-${attempt}`;
+    }
+
+    const memberIds = [...new Set([userId, ...requested])];
+    const channel = await this.prisma.db.chatChannel.create({
+      data: {
+        organizationId,
+        type: ChatChannelType.CHANNEL,
+        visibility,
+        name: rawName,
+        slug,
+        topic: dto.topic?.trim() || null,
+        createdById: userId,
+        members: {
+          create: memberIds.map((id) => ({
+            organizationId,
+            userId: id,
+            role: id === userId ? 'OWNER' : 'MEMBER',
+          })),
+        },
+      },
+    });
+
+    const channelEvent = await this.recordEvent(organizationId, channel.id, 'channel.created', {
+      channelId: channel.id,
+      memberIds,
+    });
+    if (channelEvent) await this.publishEvent(channelEvent);
+    return this.getChannel(organizationId, userId, channel.id);
+  }
+
+  async createDm(
+    organizationId: string,
+    userId: string,
+    dto: CreateChatDmDto,
+  ) {
+    const others = [...new Set(dto.userIds ?? [])].filter((id) => id !== userId);
+    if (others.length === 0) {
+      throw new BadRequestException('Choose at least one person');
+    }
+    if (others.length > GROUP_DM_MAX_OTHERS) {
+      throw new BadRequestException(
+        `A group message can include at most ${GROUP_DM_MAX_OTHERS} other people`,
+      );
+    }
+    await this.assertOrgMembers(organizationId, [userId, ...others]);
+
+    if (others.length === 1) {
+      const dmKey = `DM:${[userId, others[0]].sort().join(':')}`;
+      const existing = await this.prisma.db.chatChannel.findUnique({
+        where: { dmKey },
+      });
+      if (existing) {
+        if (existing.organizationId !== organizationId) {
+          throw new NotFoundException('Chat not found');
+        }
+        for (const memberId of [userId, others[0]]) {
+          await this.prisma.db.chatMember.upsert({
+            where: { channelId_userId: { channelId: existing.id, userId: memberId } },
+            update: {
+              closedAt: memberId === userId ? null : undefined,
+            },
+            create: {
+              organizationId,
+              channelId: existing.id,
+              userId: memberId,
+            },
+          });
+        }
+        return this.getChannel(organizationId, userId, existing.id);
+      }
+      const channel = await this.prisma.db.chatChannel.create({
+        data: {
+          organizationId,
+          type: ChatChannelType.DM,
+          visibility: ChatVisibility.PRIVATE,
+          dmKey,
+          createdById: userId,
+          members: {
+            create: [userId, others[0]].map((id) => ({
+              organizationId,
+              userId: id,
+              role: id === userId ? 'OWNER' : 'MEMBER',
+            })),
+          },
+        },
+      });
+      const dmEvent = await this.recordEvent(organizationId, channel.id, 'channel.created', {
+        channelId: channel.id,
+        memberIds: [userId, others[0]],
+      });
+      if (dmEvent) await this.publishEvent(dmEvent);
+      return this.getChannel(organizationId, userId, channel.id);
+    }
+
+    const channel = await this.prisma.db.chatChannel.create({
+      data: {
+        organizationId,
+        type: ChatChannelType.GROUP_DM,
+        visibility: ChatVisibility.PRIVATE,
+        createdById: userId,
+        members: {
+          create: [userId, ...others].map((id) => ({
+            organizationId,
+            userId: id,
+            role: id === userId ? 'OWNER' : 'MEMBER',
+          })),
+        },
+      },
+    });
+    const groupEvent = await this.recordEvent(organizationId, channel.id, 'channel.created', {
+      channelId: channel.id,
+      memberIds: [userId, ...others],
+    });
+    if (groupEvent) await this.publishEvent(groupEvent);
+    return this.getChannel(organizationId, userId, channel.id);
+  }
+
+  async joinChannel(organizationId: string, userId: string, channelId: string) {
+    const channel = await this.prisma.db.chatChannel.findFirst({
+      where: {
+        id: channelId,
+        organizationId,
+        type: ChatChannelType.CHANNEL,
+        visibility: ChatVisibility.PUBLIC,
+        archivedAt: null,
+      },
+    });
+    if (!channel) throw new NotFoundException('Chat not found');
+    const already = await this.prisma.db.chatMember.findUnique({
+      where: { channelId_userId: { channelId, userId } },
+    });
+    if (!already) {
+      await this.prisma.db.chatMember.create({
+        data: { organizationId, channelId, userId },
+      });
+      const joinEvent = await this.recordEvent(organizationId, channelId, 'member.added', {
+        channelId,
+        userId,
+      });
+      if (joinEvent) await this.publishEvent(joinEvent);
+    }
+    return this.getChannel(organizationId, userId, channelId);
+  }
+
+  // ── Message hydration ───────────────────────────────────────────────────────
+
+  private async hydrateMessages(
+    organizationId: string,
+    userId: string,
+    messages: ChatMessage[],
+  ): Promise<ChatMessageView[]> {
+    if (messages.length === 0) return [];
+    const ids = messages.map((message) => message.id);
+    const channelIds = [...new Set(messages.map((message) => message.channelId))];
+    const authorIds = [
+      ...new Set(
+        messages.map((message) => message.authorId).filter(Boolean) as string[],
+      ),
+    ];
+
+    const [users, reactions, mentions, attachments, records, saved, pins] =
+      await Promise.all([
+        authorIds.length
+          ? this.prisma.db.user.findMany({
+              where: { id: { in: authorIds } },
+              select: { id: true, name: true },
+            })
+          : Promise.resolve([]),
+        this.prisma.db.chatReaction.findMany({ where: { messageId: { in: ids } } }),
+        this.prisma.db.chatMention.findMany({ where: { messageId: { in: ids } } }),
+        this.prisma.db.chatAttachment.findMany({
+          where: { messageId: { in: ids } },
+          select: {
+            id: true,
+            messageId: true,
+            fileName: true,
+            mimeType: true,
+            size: true,
+            width: true,
+            height: true,
+          },
+        }),
+        this.prisma.db.chatLinkedRecord.findMany({ where: { messageId: { in: ids } } }),
+        this.prisma.db.chatSavedMessage.findMany({
+          where: { userId, messageId: { in: ids } },
+          select: { messageId: true },
+        }),
+        this.prisma.db.chatPin.findMany({
+          where: { channelId: { in: channelIds }, messageId: { in: ids } },
+          select: { messageId: true },
+        }),
+      ]);
+
+    const nameById = new Map<string, string | null>(
+      (users as Array<{ id: string; name: string | null }>).map((user) => [
+        user.id,
+        user.name,
+      ]),
+    );
+    const reactionMap = new Map<
+      string,
+      Map<string, { count: number; reactedByMe: boolean }>
+    >();
+    for (const reaction of reactions) {
+      const byEmoji =
+        reactionMap.get(reaction.messageId) ??
+        new Map<string, { count: number; reactedByMe: boolean }>();
+      const entry = byEmoji.get(reaction.emoji) ?? { count: 0, reactedByMe: false };
+      entry.count += 1;
+      if (reaction.userId === userId) entry.reactedByMe = true;
+      byEmoji.set(reaction.emoji, entry);
+      reactionMap.set(reaction.messageId, byEmoji);
+    }
+    const mentionsByMessage = new Map<string, string[]>();
+    for (const mention of mentions) {
+      const entry = mentionsByMessage.get(mention.messageId) ?? [];
+      entry.push(mention.userId);
+      mentionsByMessage.set(mention.messageId, entry);
+    }
+    const savedIds = new Set(saved.map((row) => row.messageId));
+    const pinnedIds = new Set(pins.map((row) => row.messageId));
+
+    return messages.map((message): ChatMessageView => {
+      const deleted = Boolean(message.deletedAt);
+      const reactionsForMessage = reactionMap.get(message.id);
+      return {
+        id: message.id,
+        channelId: message.channelId,
+        seq: message.seq,
+        body: deleted ? null : message.body,
+        authorId: message.authorId,
+        authorName: message.authorId
+          ? (nameById.get(message.authorId) ?? null)
+          : null,
+        threadRootId: message.threadRootId,
+        alsoSentToChannel: message.alsoSentToChannel,
+        mentionsChannel: deleted ? false : message.mentionsChannel,
+        mentionUserIds: deleted ? [] : (mentionsByMessage.get(message.id) ?? []),
+        reactions: deleted || !reactionsForMessage
+          ? []
+          : [...reactionsForMessage.entries()].map(([emoji, value]) => ({
+              emoji,
+              count: value.count,
+              reactedByMe: value.reactedByMe,
+            })),
+        attachments: deleted
+          ? []
+          : attachments
+              .filter((row) => row.messageId === message.id)
+              .map((row) => ({
+                id: row.id,
+                fileName: row.fileName,
+                mimeType: row.mimeType,
+                size: row.size,
+                width: row.width,
+                height: row.height,
+              })),
+        linkedRecords: deleted
+          ? []
+          : (records
+              .filter((row) => row.messageId === message.id)
+              .map((row) => ({
+                recordKind: row.recordKind,
+                recordId: row.recordId,
+              }))),
+        savedByMe: savedIds.has(message.id),
+        pinned: pinnedIds.has(message.id),
+        editedAt: message.editedAt,
+        deletedAt: message.deletedAt,
+        replyCount: message.replyCount,
+        lastReplyAt: message.lastReplyAt,
+        createdAt: message.createdAt,
+        clientMessageId: message.clientMessageId,
+      };
+    });
+  }
+
+  // ── Messages ────────────────────────────────────────────────────────────────
+
+  async getMessages(
+    organizationId: string,
+    userId: string,
+    channelId: string,
+    opts: {
+      beforeSeq?: number;
+      afterSeq?: number;
+      limit?: number;
+      rootId?: string;
+    } = {},
+  ) {
+    const membership = await this.membershipOrThrow(
+      organizationId,
+      userId,
+      channelId,
+    );
+    const limit = Math.min(
+      Math.max(1, Math.floor(Number(opts.limit) || PAGE_DEFAULT)),
+      PAGE_MAX,
+    );
+    const joinedFilter =
+      membership.channel.type === ChatChannelType.GROUP_DM
+        ? { createdAt: { gte: membership.joinedAt } }
+        : {};
+
+    const where: Prisma.ChatMessageWhereInput = {
+      organizationId,
+      channelId,
+      ...(opts.rootId
+        ? { threadRootId: opts.rootId }
+        : { threadRootId: null }),
+      ...joinedFilter,
+    };
+
+    if (opts.afterSeq !== undefined && Number.isFinite(opts.afterSeq)) {
+      const rows = await this.prisma.db.chatMessage.findMany({
+        where: { ...where, seq: { gt: opts.afterSeq } },
+        orderBy: { seq: 'asc' },
+        take: limit + 1,
+      });
+      const hasMore = rows.length > limit;
+      const page = rows.slice(0, limit);
+      return {
+        messages: await this.hydrateMessages(organizationId, userId, page),
+        hasMore,
+        nextSeq: membership.channel.nextSeq,
+      };
+    }
+
+    const rows = await this.prisma.db.chatMessage.findMany({
+      where: {
+        ...where,
+        ...(opts.beforeSeq !== undefined && Number.isFinite(opts.beforeSeq)
+          ? { seq: { lt: opts.beforeSeq } }
+          : {}),
+      },
+      orderBy: { seq: 'desc' },
+      take: limit + 1,
+    });
+    const hasMore = rows.length > limit;
+    const page = rows.slice(0, limit).reverse();
+    return {
+      messages: await this.hydrateMessages(organizationId, userId, page),
+      hasMore,
+      nextSeq: membership.channel.nextSeq,
+    };
+  }
+
+  async getMessage(organizationId: string, userId: string, messageId: string) {
+    const message = await this.prisma.db.chatMessage.findFirst({
+      where: { id: messageId, organizationId },
+    });
+    if (!message) throw new NotFoundException('Message not found');
+    await this.membershipOrThrow(organizationId, userId, message.channelId);
+    const [view] = await this.hydrateMessages(organizationId, userId, [message]);
+    return view;
+  }
+
+  async sendMessage(
+    organizationId: string,
+    userId: string,
+    channelId: string,
+    dto: SendChatMessageDto,
+  ) {
+    const membership = await this.membershipOrThrow(
+      organizationId,
+      userId,
+      channelId,
+    );
+    const channel = membership.channel;
+    if (channel.archivedAt) {
+      throw new BadRequestException('This channel is archived');
+    }
+    const body = dto.body.trim();
+    if (!body) throw new BadRequestException('Message cannot be empty');
+    if (body.length > BODY_MAX) {
+      throw new BadRequestException(
+        `Message cannot exceed ${BODY_MAX} characters`,
+      );
+    }
+
+    if (dto.clientMessageId) {
+      const existing = await this.prisma.db.chatMessage.findFirst({
+        where: {
+          organizationId,
+          channelId,
+          authorId: userId,
+          clientMessageId: dto.clientMessageId,
+        },
+      });
+      if (existing) {
+        const [view] = await this.hydrateMessages(organizationId, userId, [
+          existing,
+        ]);
+        return view;
+      }
+    }
+
+    let rootId: string | null = null;
+    let rootAuthorId: string | null = null;
+    if (dto.threadRootId) {
+      const root = await this.prisma.db.chatMessage.findFirst({
+        where: { id: dto.threadRootId, organizationId, channelId },
+      });
+      if (!root) throw new NotFoundException('Message not found');
+      rootId = root.threadRootId ?? root.id;
+      if (root.threadRootId) {
+        const top = await this.prisma.db.chatMessage.findFirst({
+          where: { id: rootId, organizationId, channelId },
+          select: { authorId: true },
+        });
+        rootAuthorId = top?.authorId ?? null;
+      } else {
+        rootAuthorId = root.authorId;
+      }
+    }
+
+    const requestedMentions = [...new Set(dto.mentionUserIds ?? [])].filter(
+      (id) => id !== userId,
+    );
+    let mentionUserIds: string[] = [];
+    if (requestedMentions.length > 0) {
+      const members = await this.prisma.db.chatMember.findMany({
+        where: { channelId, userId: { in: requestedMentions } },
+        select: { userId: true },
+      });
+      const allowed = new Set(members.map((member) => member.userId));
+      mentionUserIds = requestedMentions.filter((id) => allowed.has(id));
+    }
+    const mentionsChannel = Boolean(
+      channel.allowChannelMention &&
+        (dto.mentionsChannel || /(^|\s)@channel\b/i.test(body)),
+    );
+
+    const { message, event } = await this.prisma.db.$transaction(async (tx) => {
+      const seqRow = await tx.chatChannel.update({
+        where: { id: channelId },
+        data: { nextSeq: { increment: 1 } },
+        select: { nextSeq: true },
+      });
+      const seq = seqRow.nextSeq;
+      const created = await tx.chatMessage.create({
+        data: {
+          organizationId,
+          channelId,
+          authorId: userId,
+          seq,
+          body,
+          threadRootId: rootId,
+          alsoSentToChannel: Boolean(dto.alsoSendToChannel),
+          mentionsChannel,
+          clientMessageId: dto.clientMessageId ?? null,
+          mentions: mentionUserIds.length
+            ? {
+                create: mentionUserIds.map((mentionedUserId) => ({
+                  organizationId,
+                  userId: mentionedUserId,
+                })),
+              }
+            : undefined,
+        },
+      });
+
+      if (rootId) {
+        await tx.chatMessage.update({
+          where: { id: rootId },
+          data: { replyCount: { increment: 1 }, lastReplyAt: new Date() },
+        });
+        const followIds = [...new Set(
+          [userId, rootAuthorId, ...mentionUserIds].filter(Boolean) as string[],
+        )];
+        await tx.chatThreadFollow.createMany({
+          data: followIds.map((followUserId) => ({
+            organizationId,
+            threadRootId: rootId,
+            userId: followUserId,
+          })),
+          skipDuplicates: true,
+        });
+      }
+
+      await tx.chatMember.update({
+        where: { channelId_userId: { channelId, userId } },
+        data: { lastReadSeq: seq },
+      });
+
+      const eventRow = await tx.chatEvent.create({
+        data: {
+          organizationId,
+          channelId,
+          type: 'message.created',
+          payload: {
+            channelId,
+            messageId: created.id,
+            seq,
+            threadRootId: rootId,
+            authorId: userId,
+            mentionUserIds,
+            mentionsChannel,
+          },
+        },
+      });
+      return { message: created, event: eventRow };
+    });
+
+    await this.publishEvent({
+      id: event.id,
+      organizationId: event.organizationId,
+      channelId: event.channelId,
+      type: event.type,
+      payload: event.payload as Record<string, unknown>,
+      createdAt: event.createdAt,
+    });
+    const [view] = await this.hydrateMessages(organizationId, userId, [message]);
+    return view;
+  }
+
+  async editMessage(
+    organizationId: string,
+    userId: string,
+    messageId: string,
+    dto: EditChatMessageDto,
+  ) {
+    const message = await this.prisma.db.chatMessage.findFirst({
+      where: { id: messageId, organizationId },
+    });
+    if (!message) throw new NotFoundException('Message not found');
+    if (message.deletedAt) {
+      throw new BadRequestException('Message was deleted');
+    }
+    if (message.authorId !== userId) {
+      throw new ForbiddenException('You can only edit your own message');
+    }
+    const membership = await this.membershipOrThrow(
+      organizationId,
+      userId,
+      message.channelId,
+    );
+    const body = dto.body.trim();
+    if (!body) throw new BadRequestException('Message cannot be empty');
+    if (body.length > BODY_MAX) {
+      throw new BadRequestException(`Message cannot exceed ${BODY_MAX} characters`);
+    }
+
+    let mentionUserIds: string[] | undefined;
+    if (dto.mentionUserIds !== undefined) {
+      const requested = [...new Set(dto.mentionUserIds)].filter(
+        (id) => id !== userId,
+      );
+      const members = requested.length
+        ? await this.prisma.db.chatMember.findMany({
+            where: { channelId: message.channelId, userId: { in: requested } },
+            select: { userId: true },
+          })
+        : [];
+      const allowed = new Set(members.map((member) => member.userId));
+      mentionUserIds = requested.filter((id) => allowed.has(id));
+    }
+    const mentionsChannel =
+      dto.mentionsChannel === undefined
+        ? message.mentionsChannel
+        : Boolean(membership.channel.allowChannelMention && dto.mentionsChannel);
+
+    const event = await this.prisma.db.$transaction(async (tx) => {
+      await tx.chatMessage.update({
+        where: { id: messageId },
+        data: {
+          body,
+          editedAt: new Date(),
+          mentionsChannel,
+          ...(mentionUserIds !== undefined
+            ? {
+                mentions: {
+                  deleteMany: {},
+                  create: mentionUserIds.map((mentionedUserId) => ({
+                    organizationId,
+                    userId: mentionedUserId,
+                  })),
+                },
+              }
+            : {}),
+        },
+      });
+      return tx.chatEvent.create({
+        data: {
+          organizationId,
+          channelId: message.channelId,
+          type: 'message.updated',
+          payload: {
+            channelId: message.channelId,
+            messageId,
+            seq: message.seq,
+          },
+        },
+      });
+    });
+
+    const updated = await this.prisma.db.chatMessage.findUniqueOrThrow({
+      where: { id: messageId },
+    });
+    await this.publishEvent({
+      id: event.id,
+      organizationId,
+      channelId: message.channelId,
+      type: 'message.updated',
+      payload: { channelId: message.channelId, messageId, seq: message.seq },
+      createdAt: event.createdAt,
+    });
+    const [view] = await this.hydrateMessages(organizationId, userId, [updated]);
+    return view;
+  }
+
+  async deleteMessage(organizationId: string, userId: string, messageId: string) {
+    const message = await this.prisma.db.chatMessage.findFirst({
+      where: { id: messageId, organizationId },
+    });
+    if (!message) throw new NotFoundException('Message not found');
+    const membership = await this.membershipOrThrow(
+      organizationId,
+      userId,
+      message.channelId,
+    );
+    const orgMembership = await this.getOrgMembership(organizationId, userId);
+    const canModerate =
+      orgMembership.role === 'OWNER' || orgMembership.role === 'MANAGER';
+    if (message.authorId !== userId && !canModerate) {
+      throw new ForbiddenException('You cannot delete this message');
+    }
+
+    if (!message.deletedAt) {
+      const event = await this.prisma.db.$transaction(async (tx) => {
+        await tx.chatMessage.update({
+          where: { id: messageId },
+          data: { deletedAt: new Date() },
+        });
+        return tx.chatEvent.create({
+          data: {
+            organizationId,
+            channelId: message.channelId,
+            type: 'message.deleted',
+            payload: {
+              channelId: message.channelId,
+              messageId,
+              seq: message.seq,
+            },
+          },
+        });
+      });
+      await this.publishEvent({
+        id: event.id,
+        organizationId,
+        channelId: message.channelId,
+        type: 'message.deleted',
+        payload: { channelId: message.channelId, messageId, seq: message.seq },
+        createdAt: event.createdAt,
+      });
+    }
+
+    const updated = await this.prisma.db.chatMessage.findUniqueOrThrow({
+      where: { id: messageId },
+    });
+    const [view] = await this.hydrateMessages(organizationId, userId, [updated]);
+    return view;
+  }
+
+  async markRead(
+    organizationId: string,
+    userId: string,
+    channelId: string,
+    seq: number,
+  ) {
+    const membership = await this.membershipOrThrow(
+      organizationId,
+      userId,
+      channelId,
+    );
+    const maxSeq = Math.max(0, Math.min(seq, membership.channel.nextSeq));
+    let lastReadSeq = membership.lastReadSeq;
+    if (maxSeq > membership.lastReadSeq) {
+      const updated = await this.prisma.db.chatMember.update({
+        where: { channelId_userId: { channelId, userId } },
+        data: { lastReadSeq: maxSeq },
+        select: { lastReadSeq: true },
+      });
+      lastReadSeq = updated.lastReadSeq;
+      const event = await this.recordEvent(organizationId, channelId, 'read', {
+        channelId,
+        userId,
+        lastReadSeq,
+      });
+      if (event) await this.publishEvent(event);
+    }
+    const followedRootIds = await this.followedRootIds(organizationId, userId);
+    const unreadCount = await this.unreadCount(
+      organizationId,
+      channelId,
+      userId,
+      lastReadSeq,
+      followedRootIds,
+      membership.channel.type === ChatChannelType.GROUP_DM
+        ? membership.joinedAt
+        : undefined,
+    );
+    return { lastReadSeq, unreadCount };
+  }
+
+  // ── Typing / presence (Layer 2) ───────────────────────────────────────────
+
+  async publishTyping(
+    organizationId: string,
+    userId: string,
+    channelId: string,
+  ) {
+    await this.membershipOrThrow(organizationId, userId, channelId);
+    const user = await this.prisma.db.user.findUnique({
+      where: { id: userId },
+      select: { name: true },
+    });
+    await this.realtime.publish({
+      id: 0,
+      organizationId,
+      channelId,
+      type: 'typing',
+      payload: {
+        channelId,
+        userId,
+        name: user?.name ?? null,
+        at: Date.now(),
+      },
+      createdAt: new Date(),
+    });
+    return { ok: true };
+  }
+
+  async updatePresence(
+    organizationId: string,
+    userId: string,
+    visible: boolean,
+    activeChatId?: string,
+  ) {
+    const now = new Date();
+    let channelId: string | null = null;
+    if (activeChatId) {
+      const member = await this.prisma.db.chatMember.findFirst({
+        where: { organizationId, userId, channelId: activeChatId },
+        select: { channelId: true },
+      });
+      channelId = member?.channelId ?? null;
+    }
+    await this.prisma.db.chatPresence.upsert({
+      where: { organizationId_userId: { organizationId, userId } },
+      update: { visible, activeChatId: channelId, lastSeenAt: now },
+      create: { organizationId, userId, visible, activeChatId: channelId, lastSeenAt: now },
+    });
+    await this.prisma.db.chatMember.updateMany({
+      where: { organizationId, userId },
+      data: { lastSeenAt: now },
+    });
+    if (channelId) {
+      await this.realtime.publish({
+        id: 0,
+        organizationId,
+        channelId,
+        type: 'presence',
+        payload: {
+          channelId,
+          userId,
+          visible,
+          lastSeenAt: now.toISOString(),
+        },
+        createdAt: now,
+      });
+    }
+    return { ok: true, visible, lastSeenAt: now.toISOString() };
+  }
+
+  private async recordEvent(
+    organizationId: string,
+    channelId: string | null,
+    type: string,
+    payload: Record<string, unknown>,
+  ): Promise<ChatEventEnvelope | null> {
+    const event = await this.prisma.db.chatEvent.create({
+      data: { organizationId, channelId, type, payload: payload as Prisma.InputJsonValue },
+    });
+    return {
+      id: event.id,
+      organizationId: event.organizationId,
+      channelId: event.channelId,
+      type: event.type,
+      payload,
+      createdAt: event.createdAt,
+    };
+  }
+
+  private async publishEvent(event: ChatEventEnvelope): Promise<void> {
+    await this.realtime.publish(event);
+  }
+}

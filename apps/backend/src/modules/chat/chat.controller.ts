@@ -1,0 +1,259 @@
+import {
+  Body,
+  Controller,
+  Delete,
+  Get,
+  Param,
+  Patch,
+  Post,
+  Query,
+  Sse,
+  UseGuards,
+} from '@nestjs/common';
+import { AppRole, Roles } from '../../core/decorators/roles.decorator';
+import { ClerkAuthGuard } from '../../core/guards/clerk-auth.guard';
+import { RolesGuard } from '../../core/guards/roles.guard';
+import { OrgContext } from '../../core/decorators/org-context.decorator';
+import { CurrentUser } from '../../core/decorators/current-user.decorator';
+import { RequiresFeatures } from '../../core/decorators/requires-features.decorator';
+import { RequirePermissions } from '../../core/decorators/permissions.decorator';
+import { TierFeature } from '../../core/entitlements/entitlements.constant';
+import { AppPermission } from '../../core/constants/permissions.constant';
+import { ChatAccessService } from './chat-access.service';
+import { ChatFlagGuard } from './chat-flag.guard';
+import { ChatService } from './chat.service';
+import { ChatStreamService } from './chat-stream.service';
+import {
+  CreateChatChannelDto,
+  CreateChatDmDto,
+  ChatPresenceDto,
+  EditChatMessageDto,
+  MarkChatReadDto,
+  SendChatMessageDto,
+} from './dto/chat.dto';
+
+const ANY_ROLE = [AppRole.OWNER, AppRole.MANAGER, AppRole.STAFF] as const;
+
+@Controller('chat')
+@UseGuards(ClerkAuthGuard, RolesGuard)
+export class ChatAvailabilityController {
+  constructor(private readonly access: ChatAccessService) {}
+
+  /**
+   * Non-throwing gate probe for the frontend shell: tells the client whether
+   * the team_chat flag is on and whether the org's tier includes chat. It is
+   * deliberately NOT behind the flag/tier guards so a hidden entry can be
+   * rendered without a paywall redirect.
+   */
+  @Roles(...ANY_ROLE)
+  @Get('availability')
+  availability(
+    @OrgContext() orgId: string,
+    @CurrentUser() user: { id: string },
+  ) {
+    return this.access.getAvailability(orgId, user.id);
+  }
+}
+
+@Controller('chat')
+@UseGuards(ClerkAuthGuard, RolesGuard, ChatFlagGuard)
+@RequiresFeatures(TierFeature.TeamChat)
+export class ChatController {
+  constructor(
+    private readonly chat: ChatService,
+    private readonly stream: ChatStreamService,
+  ) {}
+
+  @Roles(...ANY_ROLE)
+  @Get('chats')
+  listChats(
+    @OrgContext() orgId: string,
+    @CurrentUser() user: { id: string },
+  ) {
+    return this.chat.listChats(orgId, user.id);
+  }
+
+  @Roles(...ANY_ROLE)
+  @Get('channels/public')
+  listPublicChannels(
+    @OrgContext() orgId: string,
+    @CurrentUser() user: { id: string },
+    @Query('q') q?: string,
+  ) {
+    return this.chat.listPublicChannels(orgId, user.id, q);
+  }
+
+  @Roles(...ANY_ROLE)
+  @Sse('stream')
+  streamEvents(
+    @OrgContext() orgId: string,
+    @CurrentUser() user: { id: string },
+    @Query('sinceId') sinceId?: string,
+  ) {
+    const parsed = Number(sinceId);
+    return this.stream.buildStream(
+      orgId,
+      user.id,
+      Number.isFinite(parsed) && parsed > 0 ? Math.floor(parsed) : 0,
+    );
+  }
+
+  @Roles(...ANY_ROLE)
+  @Get('events')
+  async events(
+    @OrgContext() orgId: string,
+    @CurrentUser() user: { id: string },
+    @Query('sinceId') sinceId?: string,
+  ) {
+    const parsed = Number(sinceId);
+    const after = Number.isFinite(parsed) && parsed > 0 ? Math.floor(parsed) : 0;
+    const events = await this.stream.eventsSince(orgId, user.id, after, 200);
+    const latestId = events.length
+      ? events[events.length - 1].id
+      : await this.stream.latestEventId(orgId);
+    return { events, latestId };
+  }
+
+  @Roles(...ANY_ROLE)
+  @Post('channels/:id/typing')
+  typing(
+    @OrgContext() orgId: string,
+    @CurrentUser() user: { id: string },
+    @Param('id') id: string,
+  ) {
+    return this.chat.publishTyping(orgId, user.id, id);
+  }
+
+  @Roles(...ANY_ROLE)
+  @Post('presence')
+  presence(
+    @OrgContext() orgId: string,
+    @CurrentUser() user: { id: string },
+    @Body() dto: ChatPresenceDto,
+  ) {
+    return this.chat.updatePresence(
+      orgId,
+      user.id,
+      dto.visible,
+      dto.activeChatId,
+    );
+  }
+
+  @Roles(...ANY_ROLE)
+  @Get('channels/:id')
+  getChannel(
+    @OrgContext() orgId: string,
+    @CurrentUser() user: { id: string },
+    @Param('id') id: string,
+  ) {
+    return this.chat.getChannel(orgId, user.id, id);
+  }
+
+  @Roles(...ANY_ROLE)
+  @RequirePermissions(AppPermission.canManageChat)
+  @Post('channels')
+  createChannel(
+    @OrgContext() orgId: string,
+    @CurrentUser() user: { id: string },
+    @Body() dto: CreateChatChannelDto,
+  ) {
+    return this.chat.createChannel(orgId, user.id, dto);
+  }
+
+  @Roles(...ANY_ROLE)
+  @Post('dms')
+  createDm(
+    @OrgContext() orgId: string,
+    @CurrentUser() user: { id: string },
+    @Body() dto: CreateChatDmDto,
+  ) {
+    return this.chat.createDm(orgId, user.id, dto);
+  }
+
+  @Roles(...ANY_ROLE)
+  @Post('channels/:id/join')
+  joinChannel(
+    @OrgContext() orgId: string,
+    @CurrentUser() user: { id: string },
+    @Param('id') id: string,
+  ) {
+    return this.chat.joinChannel(orgId, user.id, id);
+  }
+
+  @Roles(...ANY_ROLE)
+  @Get('channels/:id/messages')
+  getMessages(
+    @OrgContext() orgId: string,
+    @CurrentUser() user: { id: string },
+    @Param('id') id: string,
+    @Query('beforeSeq') beforeSeq?: string,
+    @Query('afterSeq') afterSeq?: string,
+    @Query('limit') limit?: string,
+    @Query('rootId') rootId?: string,
+  ) {
+    const num = (value?: string) => {
+      if (value === undefined || value === '') return undefined;
+      const parsed = Number(value);
+      return Number.isFinite(parsed) ? parsed : undefined;
+    };
+    return this.chat.getMessages(orgId, user.id, id, {
+      beforeSeq: num(beforeSeq),
+      afterSeq: num(afterSeq),
+      limit: num(limit),
+      rootId: rootId || undefined,
+    });
+  }
+
+  @Roles(...ANY_ROLE)
+  @Get('messages/:id')
+  getMessage(
+    @OrgContext() orgId: string,
+    @CurrentUser() user: { id: string },
+    @Param('id') id: string,
+  ) {
+    return this.chat.getMessage(orgId, user.id, id);
+  }
+
+  @Roles(...ANY_ROLE)
+  @Post('channels/:id/messages')
+  sendMessage(
+    @OrgContext() orgId: string,
+    @CurrentUser() user: { id: string },
+    @Param('id') id: string,
+    @Body() dto: SendChatMessageDto,
+  ) {
+    return this.chat.sendMessage(orgId, user.id, id, dto);
+  }
+
+  @Roles(...ANY_ROLE)
+  @Patch('messages/:id')
+  editMessage(
+    @OrgContext() orgId: string,
+    @CurrentUser() user: { id: string },
+    @Param('id') id: string,
+    @Body() dto: EditChatMessageDto,
+  ) {
+    return this.chat.editMessage(orgId, user.id, id, dto);
+  }
+
+  @Roles(...ANY_ROLE)
+  @Delete('messages/:id')
+  deleteMessage(
+    @OrgContext() orgId: string,
+    @CurrentUser() user: { id: string },
+    @Param('id') id: string,
+  ) {
+    return this.chat.deleteMessage(orgId, user.id, id);
+  }
+
+  @Roles(...ANY_ROLE)
+  @Post('channels/:id/read')
+  markRead(
+    @OrgContext() orgId: string,
+    @CurrentUser() user: { id: string },
+    @Param('id') id: string,
+    @Body() dto: MarkChatReadDto,
+  ) {
+    return this.chat.markRead(orgId, user.id, id, dto.seq);
+  }
+}

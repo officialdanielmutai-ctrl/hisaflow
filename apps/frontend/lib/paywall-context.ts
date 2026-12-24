@@ -33,6 +33,10 @@ export const FEATURE_MESSAGES: Record<string, PaywallContext> = {
     title: 'Reconciliation is a Team feature',
     body: 'Team adds filed-versus-collected reconciliation and anomaly flags ahead of filing deadlines.',
   },
+  chat: {
+    title: 'Team chat is a Team feature',
+    body: 'Team adds channels, direct messages and threads that sit next to your inventory, sales and bookings.',
+  },
 };
 
 export function resolvePaywallContext(input: {

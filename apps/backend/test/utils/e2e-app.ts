@@ -15,6 +15,7 @@ import { SchoolFeesModule } from '../../src/modules/school-fees/school-fees.modu
 import { TransactionsModule } from '../../src/modules/transactions/transactions.module';
 import { TieredPricingModule } from '../../src/modules/tiered-pricing/tiered-pricing.module';
 import { StockBatchesModule } from '../../src/modules/stock-batches/stock-batches.module';
+import { ChatModule } from '../../src/modules/chat/chat.module';
 
 /**
  * Replaces Clerk token verification with a header-driven stub. The real
@@ -51,6 +52,7 @@ export async function createE2eApp(): Promise<INestApplication> {
       TransactionsModule,
       TieredPricingModule,
       StockBatchesModule,
+      ChatModule,
     ],
   })
     .overrideGuard(ClerkAuthGuard)

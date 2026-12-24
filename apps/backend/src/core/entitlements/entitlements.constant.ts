@@ -23,6 +23,7 @@ export enum TierFeature {
   FinanceTrends = 'finance_trends',
   TaxReconciliation = 'tax_reconciliation',
   VerticalDepth = 'vertical_depth',
+  TeamChat = 'team_chat',
 
   // ── Growth depth ─────────────────────────────────────────────────────────
   MultiLocation = 'multi_location',
@@ -54,6 +55,7 @@ export const MIN_TIER_BY_FEATURE: Record<TierFeature, HisaflowPlanTier> = {
   [TierFeature.FinanceTrends]: 'TEAM',
   [TierFeature.TaxReconciliation]: 'TEAM',
   [TierFeature.VerticalDepth]: 'TEAM',
+  [TierFeature.TeamChat]: 'TEAM',
 
   [TierFeature.MultiLocation]: 'GROWTH',
   [TierFeature.PrioritySupport]: 'GROWTH',

@@ -2082,3 +2082,268 @@ model UserWorkspace {
   @@unique([userId, organizationId])
   @@map("user_workspaces")
 }
+
+// ── Team Chat (HisaFlow Team Chat Build Framework, Dec 2026) ────────────────
+// Additive build behind the `team_chat` feature flag + Team/Growth tier.
+// Every table carries organizationId; no existing table is altered except the
+// additive AppPermission/TierFeature enum values (not Prisma enums).
+
+enum ChatChannelType {
+  CHANNEL
+  DM
+  GROUP_DM
+}
+
+enum ChatVisibility {
+  PUBLIC
+  PRIVATE
+}
+
+enum ChatMemberRole {
+  OWNER
+  MEMBER
+}
+
+enum ChatNotificationLevel {
+  DEFAULT
+  FOCUSED
+  MENTIONS_ONLY
+  DISABLED
+}
+
+model ChatChannel {
+  id                    String           @id @default(cuid())
+  organizationId        String           @map("organization_id")
+  type                  ChatChannelType  @default(CHANNEL)
+  visibility            ChatVisibility   @default(PUBLIC)
+  name                  String?
+  slug                  String?
+  topic                 String?
+  /// Unique sorted pair key for 1:1 DMs so the same two people never get two DMs.
+  dmKey                 String?          @unique @map("dm_key")
+  isSystem              Boolean          @default(false) @map("is_system")
+  /// 'general' / 'alerts' for auto-provisioned channels; null for user channels.
+  systemKey             String?          @map("system_key")
+  nextSeq               Int              @default(0) @map("next_seq")
+  allowChannelMention   Boolean          @default(true) @map("allow_channel_mention")
+  archivedAt            DateTime?        @map("archived_at")
+  createdAt             DateTime         @default(now()) @map("created_at")
+  updatedAt             DateTime         @updatedAt @map("updated_at")
+  createdById           String?          @map("created_by_id")
+
+  members  ChatMember[]
+  messages ChatMessage[]
+  pins     ChatPin[]
+
+  @@unique([organizationId, slug])
+  @@unique([organizationId, systemKey])
+  @@index([organizationId, type])
+  @@index([organizationId, archivedAt])
+  @@map("chat_channels")
+}
+
+model ChatMember {
+  id                String                 @id @default(cuid())
+  organizationId    String                 @map("organization_id")
+  channelId         String                 @map("channel_id")
+  userId            String                 @map("user_id")
+  role              ChatMemberRole         @default(MEMBER)
+  lastReadSeq       Int                    @default(0) @map("last_read_seq")
+  notificationLevel ChatNotificationLevel  @default(DEFAULT) @map("notification_level")
+  mutedUntil        DateTime?              @map("muted_until")
+  pinnedAt          DateTime?              @map("pinned_at")
+  closedAt          DateTime?              @map("closed_at")
+  joinedAt          DateTime               @default(now()) @map("joined_at")
+  lastSeenAt        DateTime?              @map("last_seen_at")
+
+  channel ChatChannel @relation(fields: [channelId], references: [id], onDelete: Cascade)
+
+  @@unique([channelId, userId])
+  @@index([organizationId, userId])
+  @@index([userId, channelId])
+  @@map("chat_members")
+}
+
+model ChatMessage {
+  id               String    @id @default(cuid())
+  organizationId   String    @map("organization_id")
+  channelId        String    @map("channel_id")
+  /// null = system message (the framework's #alerts channel).
+  authorId         String?   @map("author_id")
+  seq              Int
+  body             String    @db.Text
+  threadRootId     String?   @map("thread_root_id")
+  alsoSentToChannel Boolean  @default(false) @map("also_sent_to_channel")
+  mentionsChannel  Boolean   @default(false) @map("mentions_channel")
+  clientMessageId  String?   @map("client_message_id")
+  editedAt         DateTime? @map("edited_at")
+  deletedAt        DateTime? @map("deleted_at")
+  replyCount       Int       @default(0) @map("reply_count")
+  lastReplyAt      DateTime? @map("last_reply_at")
+  createdAt        DateTime  @default(now()) @map("created_at")
+
+  channel       ChatChannel        @relation(fields: [channelId], references: [id], onDelete: Cascade)
+  threadRoot    ChatMessage?       @relation("ChatThread", fields: [threadRootId], references: [id], onDelete: Cascade)
+  replies       ChatMessage[]      @relation("ChatThread")
+  reactions     ChatReaction[]
+  mentions      ChatMention[]
+  attachments   ChatAttachment[]
+  linkedRecords ChatLinkedRecord[]
+  pins          ChatPin[]
+  savedBy       ChatSavedMessage[]
+
+  @@unique([channelId, seq])
+  @@index([channelId, threadRootId, seq])
+  @@index([channelId, createdAt])
+  @@index([organizationId, createdAt])
+  @@index([authorId, clientMessageId])
+  @@map("chat_messages")
+}
+
+model ChatReaction {
+  id             String   @id @default(cuid())
+  organizationId String   @map("organization_id")
+  messageId      String   @map("message_id")
+  userId         String   @map("user_id")
+  emoji          String
+  createdAt      DateTime @default(now()) @map("created_at")
+
+  message ChatMessage @relation(fields: [messageId], references: [id], onDelete: Cascade)
+
+  @@unique([messageId, userId, emoji])
+  @@index([messageId])
+  @@map("chat_reactions")
+}
+
+model ChatMention {
+  id             String   @id @default(cuid())
+  organizationId String   @map("organization_id")
+  messageId      String   @map("message_id")
+  userId         String   @map("user_id")
+  createdAt      DateTime @default(now()) @map("created_at")
+
+  message ChatMessage @relation(fields: [messageId], references: [id], onDelete: Cascade)
+
+  @@unique([messageId, userId])
+  @@index([userId, createdAt])
+  @@map("chat_mentions")
+}
+
+model ChatThreadFollow {
+  id             String   @id @default(cuid())
+  organizationId String   @map("organization_id")
+  threadRootId   String   @map("thread_root_id")
+  userId         String   @map("user_id")
+  createdAt      DateTime @default(now()) @map("created_at")
+
+  @@unique([threadRootId, userId])
+  @@index([userId, threadRootId])
+  @@map("chat_thread_follows")
+}
+
+model ChatSavedMessage {
+  id             String   @id @default(cuid())
+  organizationId String   @map("organization_id")
+  messageId      String   @map("message_id")
+  userId         String   @map("user_id")
+  createdAt      DateTime @default(now()) @map("created_at")
+
+  message ChatMessage @relation(fields: [messageId], references: [id], onDelete: Cascade)
+
+  @@unique([messageId, userId])
+  @@index([userId, createdAt])
+  @@map("chat_saved_messages")
+}
+
+model ChatPin {
+  id             String   @id @default(cuid())
+  organizationId String   @map("organization_id")
+  channelId      String   @map("channel_id")
+  messageId      String   @map("message_id")
+  createdById    String   @map("created_by_id")
+  createdAt      DateTime @default(now()) @map("created_at")
+
+  channel ChatChannel @relation(fields: [channelId], references: [id], onDelete: Cascade)
+  message ChatMessage @relation(fields: [messageId], references: [id], onDelete: Cascade)
+
+  @@unique([channelId, messageId])
+  @@index([channelId])
+  @@map("chat_pins")
+}
+
+/// Attachment metadata. Bytes live in ChatAttachmentBlob (Postgres bytea) —
+/// the Layer 0 decision because no object store exists. Served only through
+/// an authorised API route.
+model ChatAttachment {
+  id             String   @id @default(cuid())
+  organizationId String   @map("organization_id")
+  messageId      String?  @map("message_id")
+  uploaderId     String   @map("uploader_id")
+  fileName       String   @map("file_name")
+  mimeType       String   @map("mime_type")
+  size           Int
+  width          Int?
+  height         Int?
+  storageKey     String   @unique @map("storage_key")
+  thumbnailKey   String?  @map("thumbnail_key")
+  createdAt      DateTime @default(now()) @map("created_at")
+
+  message ChatMessage?        @relation(fields: [messageId], references: [id], onDelete: SetNull)
+  blob    ChatAttachmentBlob?
+
+  @@index([messageId])
+  @@index([organizationId])
+  @@map("chat_attachments")
+}
+
+model ChatAttachmentBlob {
+  key  String @id
+  data Bytes
+
+  attachment ChatAttachment @relation(fields: [key], references: [storageKey], onDelete: Cascade)
+
+  @@map("chat_attachment_blobs")
+}
+
+model ChatLinkedRecord {
+  id             String   @id @default(cuid())
+  organizationId String   @map("organization_id")
+  messageId      String   @map("message_id")
+  recordKind     String   @map("record_kind")
+  recordId       String   @map("record_id")
+  createdAt      DateTime @default(now()) @map("created_at")
+
+  message ChatMessage @relation(fields: [messageId], references: [id], onDelete: Cascade)
+
+  @@index([messageId])
+  @@index([organizationId, recordKind, recordId])
+  @@map("chat_linked_records")
+}
+
+/// Durable, ordered event log used for stream resume and polling fallback.
+model ChatEvent {
+  id             Int      @id @default(autoincrement())
+  organizationId String   @map("organization_id")
+  channelId      String?  @map("channel_id")
+  type           String
+  payload        Json
+  createdAt      DateTime @default(now()) @map("created_at")
+
+  @@index([organizationId, id])
+  @@index([channelId, id])
+  @@map("chat_events")
+}
+
+/// Per-user presence so push/notifications know whether the app is open and
+/// visible (do not push to someone who is looking at the app).
+model ChatPresence {
+  id             String   @id @default(cuid())
+  organizationId String   @map("organization_id")
+  userId         String   @map("user_id")
+  visible        Boolean  @default(false)
+  activeChatId   String?  @map("active_chat_id")
+  lastSeenAt     DateTime @default(now()) @map("last_seen_at")
+
+  @@unique([organizationId, userId])
+  @@map("chat_presence")
+}

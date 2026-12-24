@@ -6,6 +6,7 @@ export enum AppPermission {
   canEditInventory = 'canEditInventory',
   canLogTransactions = 'canLogTransactions',
   canViewFinance = 'canViewFinance',
+  canManageChat = 'canManageChat',
   canManageStaff = 'canManageStaff', // Special case: implicit OWNER only
 }
 
@@ -16,6 +17,7 @@ export const ROLE_BASELINE_PERMISSIONS: Record<OrgRole, AppPermission[]> = {
     AppPermission.canEditInventory,
     AppPermission.canLogTransactions,
     AppPermission.canViewFinance,
+    AppPermission.canManageChat,
     AppPermission.canManageStaff,
   ],
   MANAGER: [
@@ -24,6 +26,7 @@ export const ROLE_BASELINE_PERMISSIONS: Record<OrgRole, AppPermission[]> = {
     AppPermission.canEditInventory,
     AppPermission.canLogTransactions,
     AppPermission.canViewFinance,
+    AppPermission.canManageChat,
   ],
   STAFF: [
     AppPermission.canAddInventory,

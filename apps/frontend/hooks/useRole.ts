@@ -13,6 +13,7 @@ export const ALL_PERMISSIONS = [
   'canEditInventory',
   'canLogTransactions',
   'canViewFinance',
+  'canManageChat',
 ] as const;
 
 export type AppPermissionKey = (typeof ALL_PERMISSIONS)[number] | 'canManageStaff';
@@ -66,6 +67,7 @@ export function useRole() {
     if (perm === 'canViewAnalytics') return isOwner || isManager;
     if (perm === 'canEditInventory') return isOwner || isManager;
     if (perm === 'canViewFinance') return isOwner || isManager;
+    if (perm === 'canManageChat') return isOwner || isManager;
     if (perm === 'canAddInventory') return true;
     if (perm === 'canLogTransactions') return true;
     return false;
@@ -92,6 +94,7 @@ export function useRole() {
     canEditInventory: has('canEditInventory'),
     canLogTransactions: has('canLogTransactions'),
     canViewFinance: has('canViewFinance'),
+    canManageChat: has('canManageChat'),
     canManageStaff: has('canManageStaff'),
     // Raw effective permissions array for the StaffManagementCard
     effectivePermissions: effectivePermissions ?? null,

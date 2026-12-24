@@ -1,0 +1,704 @@
+import { INestApplication } from '@nestjs/common';
+import { PrismaService } from '../src/infrastructure/prisma.service';
+import { baseUrl, createE2eApp, request, truncateAll } from './utils/e2e-app';
+
+/**
+ * Team Chat end-to-end checks against real Postgres: feature flag, Team tier
+ * gate, membership permissions, idempotent send, unread/read, threads and
+ * cross-organisation isolation. All API calls go through the real guards.
+ */
+describe('Team Chat (e2e, real Postgres)', () => {
+  let app: INestApplication;
+  let prisma: PrismaService;
+
+  beforeAll(async () => {
+    app = await createE2eApp();
+    prisma = app.get(PrismaService);
+  });
+
+  afterAll(async () => {
+    await app.close();
+  });
+
+  beforeEach(async () => {
+    await truncateAll(prisma);
+  });
+
+  async function enableChat() {
+    await prisma.db.featureFlag.create({
+      data: {
+        key: 'team_chat',
+        scope: 'GLOBAL',
+        scopeValue: '',
+        enabled: true,
+        rolloutPct: 100,
+      },
+    });
+  }
+
+  type Role = 'OWNER' | 'MANAGER' | 'STAFF';
+
+  async function seedOrg(label: string, roles: Role[]) {
+    const org = await prisma.db.organization.create({
+      data: { name: label, businessType: 'DUKA' },
+    });
+    const users: Array<{ id: string; name: string | null }> = [];
+    for (let i = 0; i < roles.length; i++) {
+      const user = await prisma.db.user.create({
+        data: { clerkId: `${label}-${i}`, name: `${label} User ${i}` },
+      });
+      await prisma.db.orgMembership.create({
+        data: { organizationId: org.id, userId: user.id, role: roles[i] },
+      });
+      users.push({ id: user.id, name: user.name });
+    }
+    return { org, users, owner: users[0] };
+  }
+
+  function call(
+    orgId: string,
+    userId: string,
+    path: string,
+    options: { method?: string; body?: unknown } = {},
+  ) {
+    return request(app, path, {
+      method: options.method,
+      body: options.body,
+      orgId,
+      userId,
+    });
+  }
+
+  async function createChannel(
+    orgId: string,
+    userId: string,
+    body: Record<string, unknown>,
+  ) {
+    return call(orgId, userId, '/chat/channels', { method: 'POST', body });
+  }
+
+  it('keeps chat dark until the team_chat flag is on, then provisions #general', async () => {
+    const { org, owner } = await seedOrg('Flag', ['OWNER']);
+
+    const off = await call(org.id, owner.id, '/chat/availability');
+    expect(off.status).toBe(200);
+    expect(off.body).toEqual({
+      enabled: false,
+      tierAllowed: true,
+      canManageChat: true,
+    });
+    const blocked = await call(org.id, owner.id, '/chat/chats');
+    expect(blocked.status).toBe(403);
+
+    await enableChat();
+
+    const on = await call(org.id, owner.id, '/chat/availability');
+    expect(on.body).toMatchObject({
+      enabled: true,
+      tierAllowed: true,
+      canManageChat: true,
+    });
+    const list = await call(org.id, owner.id, '/chat/chats');
+    expect(list.status).toBe(200);
+    expect(list.body.chats).toHaveLength(1);
+    expect(list.body.chats[0]).toMatchObject({
+      name: 'general',
+      systemKey: 'general',
+      unreadCount: 0,
+      mentionCount: 0,
+    });
+  });
+
+  it('lets permitted members create channels, hides private channels and lets staff join public ones', async () => {
+    await enableChat();
+    const { org, users } = await seedOrg('Channels', [
+      'OWNER',
+      'MANAGER',
+      'STAFF',
+      'STAFF',
+    ]);
+    const [owner, manager, staff, outsider] = users;
+
+    const denied = await createChannel(org.id, staff.id, { name: 'ops' });
+    expect(denied.status).toBe(403);
+    expect(denied.body.message).toMatch(/Insufficient permissions/i);
+
+    const created = await createChannel(org.id, owner.id, {
+      name: 'Ops Room',
+      topic: 'Daily operations',
+      visibility: 'PRIVATE',
+      memberIds: [staff.id],
+    });
+    expect(created.status).toBe(201);
+    expect(created.body).toMatchObject({
+      name: 'Ops Room',
+      slug: 'ops-room',
+      visibility: 'PRIVATE',
+    });
+    expect(
+      created.body.members.map((m: { userId: string }) => m.userId).sort(),
+    ).toEqual([owner.id, staff.id].sort());
+
+    const outsiderRead = await call(
+      org.id,
+      outsider.id,
+      `/chat/channels/${created.body.id}`,
+    );
+    expect(outsiderRead.status).toBe(404);
+
+    const publicChannel = await createChannel(org.id, manager.id, {
+      name: 'announcements',
+      visibility: 'PUBLIC',
+    });
+    expect(publicChannel.status).toBe(201);
+
+    const discover = await call(
+      org.id,
+      outsider.id,
+      '/chat/channels/public',
+    );
+    expect(
+      discover.body.channels.map((c: { id: string }) => c.id),
+    ).toContain(publicChannel.body.id);
+
+    const joined = await call(
+      org.id,
+      outsider.id,
+      `/chat/channels/${publicChannel.body.id}/join`,
+      { method: 'POST' },
+    );
+    expect(joined.status).toBe(201);
+    expect(
+      joined.body.members.some(
+        (m: { userId: string }) => m.userId === outsider.id,
+      ),
+    ).toBe(true);
+  });
+
+  it('sends idempotently, orders by seq, pages by cursor and syncs unread/read counts', async () => {
+    await enableChat();
+    const { org, users } = await seedOrg('Unread', ['OWNER', 'STAFF']);
+    const [owner, staff] = users;
+    const created = await createChannel(org.id, owner.id, {
+      name: 'sales',
+      memberIds: [staff.id],
+    });
+    const channelId = created.body.id as string;
+
+    const first = await call(
+      org.id,
+      staff.id,
+      `/chat/channels/${channelId}/messages`,
+      {
+        method: 'POST',
+        body: { body: 'First sale of the day', clientMessageId: 'client-1' },
+      },
+    );
+    expect(first.status).toBe(201);
+    expect(first.body).toMatchObject({ seq: 1, body: 'First sale of the day' });
+
+    const retry = await call(
+      org.id,
+      staff.id,
+      `/chat/channels/${channelId}/messages`,
+      {
+        method: 'POST',
+        body: { body: 'First sale of the day', clientMessageId: 'client-1' },
+      },
+    );
+    expect(retry.status).toBe(201);
+    expect(retry.body.id).toBe(first.body.id);
+
+    const listed = await call(
+      org.id,
+      owner.id,
+      `/chat/channels/${channelId}/messages`,
+    );
+    expect(listed.body.messages).toHaveLength(1);
+
+    const ownerList = await call(org.id, owner.id, '/chat/chats');
+    const ownerChat = ownerList.body.chats.find(
+      (chat: { id: string }) => chat.id === channelId,
+    );
+    expect(ownerChat).toMatchObject({ unreadCount: 1, mentionCount: 0 });
+
+    const read = await call(
+      org.id,
+      owner.id,
+      `/chat/channels/${channelId}/read`,
+      { method: 'POST', body: { seq: 1 } },
+    );
+    expect(read.status).toBe(201);
+    expect(read.body).toMatchObject({ lastReadSeq: 1, unreadCount: 0 });
+
+    const second = await call(
+      org.id,
+      staff.id,
+      `/chat/channels/${channelId}/messages`,
+      { method: 'POST', body: { body: 'Second message' } },
+    );
+    expect(second.body.seq).toBe(2);
+
+    const after = await call(
+      org.id,
+      owner.id,
+      `/chat/channels/${channelId}/messages?afterSeq=1`,
+    );
+    expect(after.body.messages.map((m: { seq: number }) => m.seq)).toEqual([2]);
+    const newerPage = await call(
+      org.id,
+      owner.id,
+      `/chat/channels/${channelId}/messages?limit=1`,
+    );
+    expect(newerPage.body.messages.map((m: { seq: number }) => m.seq)).toEqual([
+      2,
+    ]);
+    expect(newerPage.body.hasMore).toBe(true);
+    const olderPage = await call(
+      org.id,
+      owner.id,
+      `/chat/channels/${channelId}/messages?limit=1&beforeSeq=2`,
+    );
+    expect(olderPage.body.messages.map((m: { seq: number }) => m.seq)).toEqual([
+      1,
+    ]);
+    expect(olderPage.body.hasMore).toBe(false);
+
+    const ownerListAgain = await call(org.id, owner.id, '/chat/chats');
+    expect(
+      ownerListAgain.body.chats.find(
+        (chat: { id: string }) => chat.id === channelId,
+      ).unreadCount,
+    ).toBe(1);
+  });
+
+  it('tracks thread replies, auto-follows participants and counts mentions', async () => {
+    await enableChat();
+    const { org, users } = await seedOrg('Threads', ['OWNER', 'STAFF', 'STAFF']);
+    const [owner, staff, outsiderStaff] = users;
+    const created = await createChannel(org.id, owner.id, {
+      name: 'field-team',
+      memberIds: [staff.id, outsiderStaff.id],
+    });
+    const channelId = created.body.id as string;
+
+    const root = await call(
+      org.id,
+      staff.id,
+      `/chat/channels/${channelId}/messages`,
+      { method: 'POST', body: { body: 'Check the generator' } },
+    );
+    expect(root.status).toBe(201);
+
+    // outsiderStaff reads the root so future unread is only about what follows.
+    await call(org.id, outsiderStaff.id, `/chat/channels/${channelId}/read`, {
+      method: 'POST',
+      body: { seq: root.body.seq },
+    });
+
+    const reply = await call(
+      org.id,
+      owner.id,
+      `/chat/channels/${channelId}/messages`,
+      {
+        method: 'POST',
+        body: { body: 'I will look at it', threadRootId: root.body.id },
+      },
+    );
+    expect(reply.status).toBe(201);
+    expect(reply.body.threadRootId).toBe(root.body.id);
+
+    const rootView = await call(org.id, owner.id, `/chat/messages/${root.body.id}`);
+    expect(rootView.body).toMatchObject({ replyCount: 1 });
+    expect(rootView.body.lastReplyAt).toBeTruthy();
+
+    const staffList = await call(org.id, staff.id, '/chat/chats');
+    expect(
+      staffList.body.chats.find((c: { id: string }) => c.id === channelId)
+        .unreadCount,
+    ).toBe(1);
+    const outsiderList = await call(org.id, outsiderStaff.id, '/chat/chats');
+    expect(
+      outsiderList.body.chats.find((c: { id: string }) => c.id === channelId)
+        .unreadCount,
+    ).toBe(0);
+
+    const mention = await call(
+      org.id,
+      owner.id,
+      `/chat/channels/${channelId}/messages`,
+      {
+        method: 'POST',
+        body: {
+          body: 'Thanks for checking',
+          mentionUserIds: [outsiderStaff.id],
+        },
+      },
+    );
+    expect(mention.body.mentionUserIds).toEqual([outsiderStaff.id]);
+
+    const mentionedList = await call(org.id, outsiderStaff.id, '/chat/chats');
+    expect(
+      mentionedList.body.chats.find((c: { id: string }) => c.id === channelId),
+    ).toMatchObject({ mentionCount: 1, unreadCount: 1 });
+  });
+
+  it('reuses a unique 1:1 DM, keeps DMs private and caps group DMs at 14 others', async () => {
+    await enableChat();
+    const { org, users } = await seedOrg('DMs', ['OWNER', 'STAFF', 'STAFF']);
+    const [owner, staffA, staffB] = users;
+
+    const first = await call(org.id, owner.id, '/chat/dms', {
+      method: 'POST',
+      body: { userIds: [staffA.id] },
+    });
+    expect(first.status).toBe(201);
+    expect(first.body.type).toBe('DM');
+
+    // Same pair created from the other side returns the same DM.
+    const again = await call(org.id, staffA.id, '/chat/dms', {
+      method: 'POST',
+      body: { userIds: [owner.id] },
+    });
+    expect(again.body.id).toBe(first.body.id);
+
+    const privateRead = await call(
+      org.id,
+      staffB.id,
+      `/chat/channels/${first.body.id}`,
+    );
+    expect(privateRead.status).toBe(404);
+    const staffBList = await call(org.id, staffB.id, '/chat/chats');
+    expect(staffBList.body.chats.map((c: { id: string }) => c.id)).not.toContain(
+      first.body.id,
+    );
+
+    const group = await call(org.id, owner.id, '/chat/dms', {
+      method: 'POST',
+      body: { userIds: [staffA.id, staffB.id] },
+    });
+    expect(group.status).toBe(201);
+    expect(group.body.type).toBe('GROUP_DM');
+
+    // Add 15 more people so the creator has 15 others available: over the limit.
+    const extraIds: string[] = [];
+    for (let i = 0; i < 15; i++) {
+      const user = await prisma.db.user.create({
+        data: { clerkId: `DM-extra-${i}`, name: `Extra ${i}` },
+      });
+      await prisma.db.orgMembership.create({
+        data: { organizationId: org.id, userId: user.id, role: 'STAFF' },
+      });
+      extraIds.push(user.id);
+    }
+    const tooBig = await call(org.id, owner.id, '/chat/dms', {
+      method: 'POST',
+      body: { userIds: extraIds },
+    });
+    expect(tooBig.status).toBe(400);
+  });
+
+  it('allows author edits and author/manager tombstones, never returning deleted text', async () => {
+    await enableChat();
+    const { org, users } = await seedOrg('Moderation', [
+      'OWNER',
+      'MANAGER',
+      'STAFF',
+      'STAFF',
+    ]);
+    const [owner, manager, staffA, staffB] = users;
+    const created = await createChannel(org.id, owner.id, {
+      name: 'moderation',
+      memberIds: [manager.id, staffA.id, staffB.id],
+    });
+    const channelId = created.body.id as string;
+
+    const message = await call(
+      org.id,
+      staffA.id,
+      `/chat/channels/${channelId}/messages`,
+      { method: 'POST', body: { body: 'typo message' } },
+    );
+    expect(message.status).toBe(201);
+
+    const otherEdit = await call(
+      org.id,
+      staffB.id,
+      `/chat/messages/${message.body.id}`,
+      { method: 'PATCH', body: { body: 'not mine' } },
+    );
+    expect(otherEdit.status).toBe(403);
+
+    const edited = await call(
+      org.id,
+      staffA.id,
+      `/chat/messages/${message.body.id}`,
+      { method: 'PATCH', body: { body: 'fixed message' } },
+    );
+    expect(edited.status).toBe(200);
+    expect(edited.body.body).toBe('fixed message');
+    expect(edited.body.editedAt).toBeTruthy();
+
+    const staffDelete = await call(
+      org.id,
+      staffB.id,
+      `/chat/messages/${message.body.id}`,
+      { method: 'DELETE' },
+    );
+    expect(staffDelete.status).toBe(403);
+
+    const managerDelete = await call(
+      org.id,
+      manager.id,
+      `/chat/messages/${message.body.id}`,
+      { method: 'DELETE' },
+    );
+    expect(managerDelete.status).toBe(200);
+    expect(managerDelete.body.deletedAt).toBeTruthy();
+    expect(managerDelete.body.body).toBeNull();
+
+    const listed = await call(
+      org.id,
+      owner.id,
+      `/chat/channels/${channelId}/messages`,
+    );
+    const tombstone = listed.body.messages.find(
+      (m: { id: string }) => m.id === message.body.id,
+    );
+    expect(tombstone).toMatchObject({
+      body: null,
+      reactions: [],
+      mentionUserIds: [],
+    });
+    expect(tombstone.deletedAt).toBeTruthy();
+
+    const raw = await prisma.db.chatMessage.findUniqueOrThrow({
+      where: { id: message.body.id },
+    });
+    expect(raw.seq).toBe(1);
+    expect(raw.deletedAt).not.toBeNull();
+
+    const own = await call(
+      org.id,
+      staffB.id,
+      `/chat/channels/${channelId}/messages`,
+      { method: 'POST', body: { body: 'delete me myself' } },
+    );
+    const ownDelete = await call(
+      org.id,
+      staffB.id,
+      `/chat/messages/${own.body.id}`,
+      { method: 'DELETE' },
+    );
+    expect(ownDelete.status).toBe(200);
+    expect(ownDelete.body.body).toBeNull();
+  });
+
+  it('isolates organisations: no chat, message, stream-event or mutation access leaks', async () => {
+    await enableChat();
+    const orgA = await seedOrg('TenantA', ['OWNER', 'STAFF']);
+    const orgB = await seedOrg('TenantB', ['OWNER']);
+    const created = await createChannel(orgA.org.id, orgA.owner.id, {
+      name: 'tenant-a-room',
+      visibility: 'PUBLIC',
+      memberIds: [orgA.users[1].id],
+    });
+    const channelId = created.body.id as string;
+    const message = await call(
+      orgA.org.id,
+      orgA.users[1].id,
+      `/chat/channels/${channelId}/messages`,
+      { method: 'POST', body: { body: 'confidential A' } },
+    );
+
+    for (const path of [
+      `/chat/channels/${channelId}`,
+      `/chat/channels/${channelId}/messages`,
+      `/chat/messages/${message.body.id}`,
+    ]) {
+      const res = await call(orgB.org.id, orgB.owner.id, path);
+      expect(res.status).toBe(404);
+    }
+
+    const send = await call(
+      orgB.org.id,
+      orgB.owner.id,
+      `/chat/channels/${channelId}/messages`,
+      { method: 'POST', body: { body: 'intrusion' } },
+    );
+    expect(send.status).toBe(404);
+    const read = await call(
+      orgB.org.id,
+      orgB.owner.id,
+      `/chat/channels/${channelId}/read`,
+      { method: 'POST', body: { seq: 1 } },
+    );
+    expect(read.status).toBe(404);
+    const edit = await call(
+      orgB.org.id,
+      orgB.owner.id,
+      `/chat/messages/${message.body.id}`,
+      { method: 'PATCH', body: { body: 'hacked' } },
+    );
+    expect(edit.status).toBe(404);
+    const del = await call(
+      orgB.org.id,
+      orgB.owner.id,
+      `/chat/messages/${message.body.id}`,
+      { method: 'DELETE' },
+    );
+    expect(del.status).toBe(404);
+
+    const listB = await call(orgB.org.id, orgB.owner.id, '/chat/chats');
+    expect(listB.body.chats.map((c: { id: string }) => c.id)).not.toContain(
+      channelId,
+    );
+    const publicB = await call(orgB.org.id, orgB.owner.id, '/chat/channels/public');
+    expect(publicB.body.channels).toEqual([]);
+
+    const stillThere = await prisma.db.chatMessage.findUniqueOrThrow({
+      where: { id: message.body.id },
+    });
+    expect(stillThere.body).toBe('confidential A');
+    expect(stillThere.deletedAt).toBeNull();
+  });
+
+  it('blocks Solo organisations at the tier gate with the chat paywall context', async () => {
+    await enableChat();
+    const { org, owner } = await seedOrg('SoloChat', ['OWNER']);
+    const plan = await prisma.db.hisaflowPlan.create({
+      data: { tier: 'SOLO', name: 'Solo', priceKes: 0, seatAllowance: 1 },
+    });
+    await prisma.db.subscription.create({
+      data: {
+        organizationId: org.id,
+        planId: plan.id,
+        seatCount: 1,
+        seatAllowance: 1,
+        paymentMethod: 'CARD',
+      },
+    });
+
+    const availability = await call(org.id, owner.id, '/chat/availability');
+    expect(availability.body).toMatchObject({
+      enabled: true,
+      tierAllowed: false,
+    });
+    const blocked = await call(org.id, owner.id, '/chat/chats');
+    expect(blocked.status).toBe(403);
+    expect(blocked.body.feature).toBe('chat');
+  });
+
+  it('replays durable events after a cursor only to members of the channel', async () => {
+    await enableChat();
+    const orgA = await seedOrg('Replay', ['OWNER', 'STAFF', 'STAFF']);
+    const [owner, staff, outsiderStaff] = orgA.users;
+    const orgB = await seedOrg('ReplayOther', ['OWNER']);
+
+    const created = await createChannel(orgA.org.id, owner.id, {
+      name: 'replay-room',
+      memberIds: [staff.id],
+    });
+    const channelId = created.body.id as string;
+    const message = await call(
+      orgA.org.id,
+      staff.id,
+      `/chat/channels/${channelId}/messages`,
+      { method: 'POST', body: { body: 'replay me' } },
+    );
+
+    const staffChats = await call(orgA.org.id, staff.id, '/chat/chats');
+    expect(staffChats.body.lastEventId).toBeGreaterThan(0);
+    const fromZero = await call(
+      orgA.org.id,
+      staff.id,
+      '/chat/events?sinceId=0',
+    );
+    const messageEvent = fromZero.body.events.find(
+      (event: { type: string; payload: { messageId?: string } }) =>
+        event.type === 'message.created' &&
+        event.payload.messageId === message.body.id,
+    );
+    expect(messageEvent).toBeTruthy();
+    expect(messageEvent.payload.channelId).toBe(channelId);
+
+    const afterCursor = await call(
+      orgA.org.id,
+      staff.id,
+      `/chat/events?sinceId=${fromZero.body.latestId}`,
+    );
+    expect(afterCursor.body.events).toEqual([]);
+
+    // Another member of the organisation who is not in this channel sees none.
+    const outsiderEvents = await call(
+      orgA.org.id,
+      outsiderStaff.id,
+      '/chat/events?sinceId=0',
+    );
+    expect(
+      outsiderEvents.body.events.some(
+        (event: { payload: { messageId?: string } }) =>
+          event.payload.messageId === message.body.id,
+      ),
+    ).toBe(false);
+
+    // Another organisation sees none of org A's events.
+    const otherOrgEvents = await call(
+      orgB.org.id,
+      orgB.owner.id,
+      '/chat/events?sinceId=0',
+    );
+    expect(otherOrgEvents.body.events).toEqual([]);
+  });
+
+  it('streams live events over an authenticated fetch stream', async () => {
+    await enableChat();
+    const { org, users } = await seedOrg('Stream', ['OWNER', 'STAFF']);
+    const [owner, staff] = users;
+    const created = await createChannel(org.id, owner.id, {
+      name: 'live-room',
+      memberIds: [staff.id],
+    });
+    const channelId = created.body.id as string;
+
+    const controller = new AbortController();
+    const response = await fetch(`${baseUrl(app)}/chat/stream?sinceId=0`, {
+      headers: {
+        'x-test-user-id': owner.id,
+        'x-organization-id': org.id,
+      },
+      signal: controller.signal,
+    });
+    expect(response.status).toBe(200);
+    expect(response.headers.get('content-type')).toContain('text/event-stream');
+
+    const reader = response.body!.getReader();
+    const decoder = new TextDecoder();
+    let text = '';
+
+    const message = await call(
+      org.id,
+      staff.id,
+      `/chat/channels/${channelId}/messages`,
+      { method: 'POST', body: { body: 'live hello' } },
+    );
+
+    const timeout = setTimeout(() => controller.abort(), 8000);
+    try {
+      while (!text.includes(message.body.id)) {
+        const chunk = await reader.read();
+        if (chunk.done) break;
+        text += decoder.decode(chunk.value, { stream: true });
+      }
+    } catch {
+      // The abort below ends the stream after the assertion window.
+    } finally {
+      clearTimeout(timeout);
+      controller.abort();
+    }
+
+    expect(text).toContain('message.created');
+    expect(text).toContain(message.body.id);
+    await reader.cancel().catch(() => undefined);
+  });
+});

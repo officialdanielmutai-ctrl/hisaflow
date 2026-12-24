@@ -19,6 +19,7 @@ const PERMISSION_LABELS: Record<string, string> = {
   canEditInventory: 'Edit Inventory',
   canLogTransactions: 'Log Transactions',
   canViewFinance: 'View Finance',
+  canManageChat: 'Manage Chat',
 };
 
 const ROLE_COLORS: Record<string, string> = {
