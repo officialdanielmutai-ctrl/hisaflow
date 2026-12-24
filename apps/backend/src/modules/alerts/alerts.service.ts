@@ -1,9 +1,10 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, Optional } from '@nestjs/common';
 import { PrismaService } from '../../infrastructure/prisma.service';
 import { AlertType, AlertSeverity } from '@prisma/client';
 import { AfricasTalkingProvider } from '../../infrastructure/providers/africas-talking.provider';
 import { NotificationsService } from '../notifications/notifications.service';
 import { inventoryDisplayName } from '../inventory/inventory-display-name';
+import { ChatService } from '../chat/chat.service';
 
 @Injectable()
 export class AlertsService {
@@ -11,6 +12,7 @@ export class AlertsService {
     private readonly prisma: PrismaService,
     private readonly africasTalking: AfricasTalkingProvider,
     private readonly notificationsService: NotificationsService,
+    @Optional() private readonly chat?: ChatService,
   ) {}
 
   // ── Main entry point: runs every check and auto-resolves stale alerts ──────
@@ -215,6 +217,19 @@ export class AlertsService {
       url: '/alerts',
     }).catch(console.error);
 
+    // Layer 8: mirror the alert into the read-only #alerts chat channel when
+    // chat is in use. Best-effort: a chat failure must never fail alerting.
+    if (this.chat) {
+      await this.chat
+        .postAlertToChat(data.organizationId, {
+          id: alert.id,
+          title: data.title,
+          description: data.description,
+          severity: data.severity,
+        })
+        .catch(() => undefined);
+    }
+
     return alert;
   }
 
@@ -347,7 +362,7 @@ export class AlertsService {
           },
         });
       } else {
-        await this.prisma.db.alert.create({
+        const created = await this.prisma.db.alert.create({
           data: {
             organizationId,
             // itemId is left null explicitly for grouped alerts
@@ -357,6 +372,16 @@ export class AlertsService {
             description: `${noActivityNames.length} items had no activity today: ${namesStr}. Consider checking on them.`,
           },
         });
+        if (this.chat) {
+          await this.chat
+            .postAlertToChat(organizationId, {
+              id: created.id,
+              title: noActivityTitle,
+              description: created.description ?? undefined,
+              severity: created.severity,
+            })
+            .catch(() => undefined);
+        }
       }
     } else {
       // Resolve if there are no idle items today

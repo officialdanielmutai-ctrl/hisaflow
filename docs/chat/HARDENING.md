@@ -23,9 +23,11 @@ what still needs doing before a public rollout. Chat stays behind the
 
 ## Checks still pending / known limitations
 
-- **Load test & reconnect soak (100 cycles) not run.** The e2e tests cover replay
-  filtering and a live fetch-SSE delivery; a k6/artillery-style load run against a
-  staging instance is still needed for the 95% <1 s delivery target.
+- **Reconnect/replay covered (100 cycles)** — the chat e2e sends 100 messages and
+  after each one replays only from the durable cursor through `/chat/events`,
+  asserting no gap and no duplicate. **Load test not run**: a k6/artillery-style
+  run against a staging instance is still needed for the 95% <1 s delivery
+  target and to measure the 1,000-message scroll budget on a mid-range Android.
 - **Rate limit is per-process in-memory.** With multiple API instances the
   effective limits multiply; move the window to Postgres/Redis before broad
   rollout (the LISTEN/NOTIFY bus already handles cross-instance events).
@@ -41,8 +43,10 @@ what still needs doing before a public rollout. Chat stays behind the
   panels use headings, unread state is text/count, and the sheet uses semantic
   buttons; but a full keyboard/focus order + screen-reader + 44 px touch-target
   audit has not been done (several controls are `h-10` = 40 px).
-- **#alerts system channel** is not built; system author (`authorId = null`)
-  and `ChatLinkedRecord` storage are ready for it.
+- **#alerts system channel** is built: auto-provisioned read-only channel,
+  members join on chat open, alerts mirrored once per alert (`ChatLinkedRecord`
+  recordKind `alert` dedupes), system messages keep `authorId = null`; posting
+  by a member is refused (400).
 - **Custom sidebar sections, posts/announcements, assign/resolve** are later
   framework items and not built.
 - **Northflank replica count / stream idle timeout** still need confirming in

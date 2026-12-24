@@ -176,6 +176,128 @@ export class ChatService {
 
   // ── Chat list ───────────────────────────────────────────────────────────────
 
+  /**
+   * Layer 8 — the read-only `#alerts` system channel. Auto-provisioned like
+   * #general; every member who opens chat joins it. Messages are posted by
+   * HisaFlow (authorId null) when an alert is raised.
+   */
+  async ensureAlertsChannel(
+    organizationId: string,
+    userId: string,
+  ): Promise<ChatChannel> {
+    let channel = await this.prisma.db.chatChannel.findFirst({
+      where: { organizationId, systemKey: 'alerts' },
+    });
+    if (!channel) {
+      try {
+        channel = await this.prisma.db.chatChannel.create({
+          data: {
+            organizationId,
+            type: ChatChannelType.CHANNEL,
+            visibility: ChatVisibility.PUBLIC,
+            name: 'alerts',
+            slug: 'alerts',
+            topic: 'Automatic alerts from HisaFlow',
+            isSystem: true,
+            systemKey: 'alerts',
+            createdById: null,
+          },
+        });
+      } catch (error) {
+        if (
+          error instanceof Prisma.PrismaClientKnownRequestError &&
+          error.code === 'P2002'
+        ) {
+          channel = await this.prisma.db.chatChannel.findFirst({
+            where: { organizationId, systemKey: 'alerts' },
+          });
+        } else {
+          throw error;
+        }
+      }
+    }
+    if (!channel) throw new NotFoundException('Chat not found');
+    await this.prisma.db.chatMember.upsert({
+      where: { channelId_userId: { channelId: channel.id, userId } },
+      update: {},
+      create: { organizationId, channelId: channel.id, userId },
+    });
+    return channel;
+  }
+
+  /**
+   * Posts an alert as a read-only system message, once per alert. Dedupes via
+   * the ChatLinkedRecord (recordKind 'alert') so the 15-minute alert sweep does
+   * not spam the channel.
+   */
+  async postAlertToChat(
+    organizationId: string,
+    alert: { id: string; title: string; description?: string | null; severity?: string },
+  ): Promise<{ messageId: string } | null> {
+    const already = await this.prisma.db.chatLinkedRecord.findFirst({
+      where: { organizationId, recordKind: 'alert', recordId: alert.id },
+      select: { id: true },
+    });
+    if (already) return null;
+    const channel = await this.prisma.db.chatChannel.findFirst({
+      where: { organizationId, systemKey: 'alerts' },
+    });
+    if (!channel) return null;
+    const body = `${alert.severity ? `[${alert.severity}] ` : ''}${alert.title}${
+      alert.description ? `\n${alert.description}` : ''
+    }`;
+    const { message, event } = await this.prisma.db.$transaction(async (tx) => {
+      const seqRow = await tx.chatChannel.update({
+        where: { id: channel.id },
+        data: { nextSeq: { increment: 1 } },
+        select: { nextSeq: true },
+      });
+      const created = await tx.chatMessage.create({
+        data: {
+          organizationId,
+          channelId: channel.id,
+          authorId: null,
+          seq: seqRow.nextSeq,
+          body,
+        },
+      });
+      await tx.chatLinkedRecord.create({
+        data: {
+          organizationId,
+          messageId: created.id,
+          recordKind: 'alert',
+          recordId: alert.id,
+        },
+      });
+      const eventRow = await tx.chatEvent.create({
+        data: {
+          organizationId,
+          channelId: channel.id,
+          type: 'message.created',
+          payload: {
+            channelId: channel.id,
+            messageId: created.id,
+            seq: seqRow.nextSeq,
+            threadRootId: null,
+            authorId: null,
+            mentionUserIds: [],
+            mentionsChannel: false,
+          },
+        },
+      });
+      return { message: created, event: eventRow };
+    });
+    await this.publishEvent({
+      id: event.id,
+      organizationId,
+      channelId: channel.id,
+      type: event.type,
+      payload: event.payload as Record<string, unknown>,
+      createdAt: event.createdAt,
+    });
+    return { messageId: message.id };
+  }
+
   private async followedRootIds(organizationId: string, userId: string) {
     const follows = await this.prisma.db.chatThreadFollow.findMany({
       where: { organizationId, userId },
@@ -197,12 +319,17 @@ export class ChatService {
       channelId,
       seq: { gt: lastReadSeq },
       deletedAt: null,
-      authorId: { not: userId },
-      OR: [
-        { threadRootId: null },
-        ...(followedRootIds.length > 0
-          ? [{ threadRootId: { in: followedRootIds } }]
-          : []),
+      AND: [
+        // Include system messages (authorId null) as well as other people's.
+        { OR: [{ authorId: { not: userId } }, { authorId: null }] },
+        {
+          OR: [
+            { threadRootId: null },
+            ...(followedRootIds.length > 0
+              ? [{ threadRootId: { in: followedRootIds } }]
+              : []),
+          ],
+        },
       ],
       ...(joinedAt ? { createdAt: { gte: joinedAt } } : {}),
     };
@@ -242,6 +369,7 @@ export class ChatService {
 
   async listChats(organizationId: string, userId: string) {
     await this.ensureGeneral(organizationId, userId);
+    await this.ensureAlertsChannel(organizationId, userId);
 
     const memberships = await this.prisma.db.chatMember.findMany({
       where: { organizationId, userId },
@@ -1255,6 +1383,9 @@ export class ChatService {
     const channel = membership.channel;
     if (channel.archivedAt) {
       throw new BadRequestException('This channel is archived');
+    }
+    if (channel.systemKey === 'alerts') {
+      throw new BadRequestException('This channel is read-only');
     }
     const body = dto.body.trim();
     if (!body) throw new BadRequestException('Message cannot be empty');

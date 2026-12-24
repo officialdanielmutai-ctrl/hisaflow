@@ -1,5 +1,7 @@
 import { INestApplication } from '@nestjs/common';
 import { PrismaService } from '../src/infrastructure/prisma.service';
+import { AlertsService } from '../src/modules/alerts/alerts.service';
+import { ChatService } from '../src/modules/chat/chat.service';
 import { baseUrl, createE2eApp, request, truncateAll } from './utils/e2e-app';
 
 /**
@@ -101,13 +103,17 @@ describe('Team Chat (e2e, real Postgres)', () => {
     });
     const list = await call(org.id, owner.id, '/chat/chats');
     expect(list.status).toBe(200);
-    expect(list.body.chats).toHaveLength(1);
-    expect(list.body.chats[0]).toMatchObject({
+    expect(
+      list.body.chats.find((chat: { systemKey: string | null }) => chat.systemKey === 'general'),
+    ).toMatchObject({
       name: 'general',
       systemKey: 'general',
       unreadCount: 0,
       mentionCount: 0,
     });
+    expect(
+      list.body.chats.some((chat: { systemKey: string | null }) => chat.systemKey === 'alerts'),
+    ).toBe(true);
   });
 
   it('lets permitted members create channels, hides private channels and lets staff join public ones', async () => {
@@ -1078,5 +1084,151 @@ describe('Team Chat (e2e, real Postgres)', () => {
       if (i < 30) expect(result.status).toBe(201);
     }
     expect(lastStatus).toBe(429);
+  });
+
+  it('provisions a read-only #alerts channel and mirrors each alert once', async () => {
+    await enableChat();
+    const { org, users } = await seedOrg('AlertsChat', ['OWNER', 'STAFF']);
+    const [owner, staff] = users;
+
+    const firstList = await call(org.id, owner.id, '/chat/chats');
+    const alertsChat = firstList.body.chats.find(
+      (chat: { systemKey: string | null }) => chat.systemKey === 'alerts',
+    );
+    expect(alertsChat).toMatchObject({ name: 'alerts', systemKey: 'alerts' });
+
+    await prisma.db.inventoryItem.create({
+      data: {
+        organizationId: org.id,
+        name: 'Sugar',
+        unit: 'kg',
+        quantity: 0,
+        reorderThreshold: 5,
+      },
+    });
+    // The e2e app stubs AlertsService for the alert-check endpoint, so build the
+    // real service with inert SMS/push collaborators to exercise the mirror hook.
+    const chatService = app.get(ChatService);
+    const realAlerts = new AlertsService(
+      prisma,
+      { sendSms: async () => undefined } as never,
+      { sendPushToOrganization: async () => undefined } as never,
+      chatService,
+    );
+    await realAlerts.runAllChecks(org.id);
+    const alertRow = await prisma.db.alert.findFirst({
+      where: { organizationId: org.id },
+    });
+    expect(alertRow).toBeTruthy();
+
+    const secondList = await call(org.id, owner.id, '/chat/chats');
+    const alertsAfter = secondList.body.chats.find(
+      (chat: { id: string }) => chat.id === alertsChat.id,
+    );
+    expect(alertsAfter.unreadCount).toBeGreaterThanOrEqual(1);
+
+    const messages = await call(
+      org.id,
+      owner.id,
+      `/chat/channels/${alertsChat.id}/messages`,
+    );
+    expect(messages.status).toBe(200);
+    expect(messages.body.messages[0]).toMatchObject({ authorId: null });
+    expect(messages.body.messages[0].body).toContain('Sugar');
+    const count = messages.body.messages.length as number;
+
+    // Calling the mirror again for the same alert does not duplicate it.
+    await chatService.postAlertToChat(org.id, {
+      id: alertRow!.id,
+      title: 'duplicate?',
+      description: 'should not appear',
+      severity: 'HIGH',
+    });
+    const again = await call(
+      org.id,
+      owner.id,
+      `/chat/channels/${alertsChat.id}/messages`,
+    );
+    expect(again.body.messages.length).toBe(count);
+
+    const attempt = await call(
+      org.id,
+      owner.id,
+      `/chat/channels/${alertsChat.id}/messages`,
+      { method: 'POST', body: { body: 'hello alerts' } },
+    );
+    expect(attempt.status).toBe(400);
+    expect(attempt.body.message).toMatch(/read-only/i);
+
+    // A second member opening chat joins #alerts automatically and sees it unread.
+    const staffList = await call(org.id, staff.id, '/chat/chats');
+    const staffAlerts = staffList.body.chats.find(
+      (chat: { systemKey: string | null }) => chat.systemKey === 'alerts',
+    );
+    expect(staffAlerts).toBeTruthy();
+    expect(staffAlerts.unreadCount).toBeGreaterThanOrEqual(1);
+  });
+
+  it('replays 100 reconnect cycles without losing or duplicating a message', async () => {
+    await enableChat();
+    const { org, users } = await seedOrg('Reconnect', [
+      'OWNER',
+      'STAFF',
+      'STAFF',
+      'STAFF',
+      'STAFF',
+    ]);
+    const [owner, ...senders] = users;
+    const created = await createChannel(org.id, owner.id, {
+      name: 'reconnect-room',
+      memberIds: senders.map((sender) => sender.id),
+    });
+    const channelId = created.body.id as string;
+
+    let cursor = 0;
+    const seenMessageIds: string[] = [];
+    for (let cycle = 0; cycle < 100; cycle++) {
+      // Four senders, 25 messages each: below both the 30/user and 120/org limits.
+      const sender = senders[cycle % senders.length];
+      const sent = await call(
+        org.id,
+        sender.id,
+        `/chat/channels/${channelId}/messages`,
+        { method: 'POST', body: { body: `cycle ${cycle}` } },
+      );
+      expect(sent.status).toBe(201);
+
+      // Simulate a dropped stream: recover only from the durable cursor.
+      const replay = await call(
+        org.id,
+        owner.id,
+        `/chat/events?sinceId=${cursor}`,
+      );
+      expect(replay.status).toBe(200);
+      const eventIds = replay.body.events.map((event: { id: number }) => event.id);
+      expect(new Set(eventIds).size).toBe(eventIds.length);
+      for (const event of replay.body.events as Array<{
+        id: number;
+        type: string;
+        channelId: string | null;
+        payload: { messageId?: string };
+      }>) {
+        if (
+          event.type === 'message.created' &&
+          event.channelId === channelId &&
+          event.payload.messageId
+        ) {
+          seenMessageIds.push(event.payload.messageId);
+        }
+        cursor = Math.max(cursor, event.id);
+      }
+    }
+
+    expect(seenMessageIds).toHaveLength(100);
+    expect(new Set(seenMessageIds).size).toBe(100);
+    const stored = await prisma.db.chatMessage.count({
+      where: { channelId, authorId: { not: null } },
+    });
+    expect(stored).toBe(100);
   });
 });

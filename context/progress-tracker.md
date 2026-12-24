@@ -13,6 +13,24 @@ Update this file after every meaningful implementation change.
 
 ## Completed
 
+- **2026-12-24 (goal round 3) — Team Chat #alerts system channel + 100-cycle
+  reconnect/replay e2e; Layer 8 complete.**
+  - `#alerts` auto-provisioned (`systemKey 'alerts'`, isSystem), auto-joined via
+    chat list like #general, **read-only** (sendMessage → 400). AlertsService
+    (optional ChatService injection; AlertsModule imports ChatModule) mirrors
+    alerts via `ChatService.postAlertToChat` from `upsertAlert` + daily-insight
+    create; dedupes per alert through `ChatLinkedRecord(recordKind 'alert')`;
+    system messages `authorId = null`; unread counts now include null-author
+    messages for other members.
+  - Layer 9: new e2e — 100 messages across 4 senders, after each send a
+    cursor-only `/chat/events?sinceId=` replay asserts no duplicate event ids and
+    every message exactly once; DB count 100.
+  - Chat e2e **18/18**; full e2e **60/60**; backend unit 1074/1075 (only
+    pre-existing gateway allowlist failure); frontend 565/565; admin 12/12;
+    theme 14/14; format/lint/all typechecks/build 5/5 green.
+  - Remaining for goal: Layer 7 custom sidebar sections; Layer 9 load test,
+    retention & export, full accessibility audit, quiet hours, rich-text
+    formatting, per-instance rate-limit caveat.
 - **2026-12-24 (goal round 2) — Team Chat activity feed, linked record cards,
   channel templates, send rate limit, hardening doc.** Docs updated:
   `docs/chat/PROGRESS.md`, `docs/chat/HARDENING.md`.
