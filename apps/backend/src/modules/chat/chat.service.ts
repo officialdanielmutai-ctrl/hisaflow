@@ -18,6 +18,7 @@ import {
   computeEffectivePermissions,
 } from '../../core/constants/permissions.constant';
 import { ChatRealtimeService, ChatEventEnvelope } from './chat-realtime.service';
+import { NotificationsService } from '../notifications/notifications.service';
 import {
   ChatMemberSettingsDto,
   CreateChatChannelDto,
@@ -68,6 +69,7 @@ export class ChatService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly realtime: ChatRealtimeService,
+    private readonly notifications: NotificationsService,
   ) {}
 
   // ── Membership / permission helpers ───────────────────────────────────────
@@ -1077,6 +1079,15 @@ export class ChatService {
       payload: event.payload as Record<string, unknown>,
       createdAt: event.createdAt,
     });
+    await this.dispatchPush(
+      organizationId,
+      channel,
+      userId,
+      body,
+      mentionUserIds,
+      mentionsChannel,
+      rootId,
+    );
     const [view] = await this.hydrateMessages(organizationId, userId, [message]);
     return view;
   }
@@ -1594,6 +1605,114 @@ export class ChatService {
       });
     }
     return { ok: true, visible, lastSeenAt: now.toISOString() };
+  }
+
+  /**
+   * Layer 5 — per-user push fan-out. Rules:
+   *  - never push to someone whose app is open and visible right now;
+   *  - DM/group DM: notify by default; channel: notify only for small channels
+   *    unless the member level is DEFAULT/FOCUSED (channels > 8 default to
+   *    mentions only);
+   *  - @mentions notify unless notifications are DISABLED;
+   *  - a muted chat only notifies for a direct mention (or @channel when the
+   *    channel allows it);
+   *  - one grouped notification per chat via the `chat-<channelId>` tag;
+   *  - DM previews never include the message text (lock-screen privacy).
+   */
+  private async dispatchPush(
+    organizationId: string,
+    channel: ChatChannel,
+    authorId: string,
+    body: string,
+    mentionUserIds: string[],
+    mentionsChannel: boolean,
+    threadRootId: string | null,
+  ): Promise<void> {
+    try {
+      const members = await this.prisma.db.chatMember.findMany({
+        where: { channelId: channel.id },
+        select: { userId: true, notificationLevel: true, mutedUntil: true },
+      });
+      if (members.length === 0) return;
+      const memberIds = members.map((member) => member.userId);
+      const mentionedUsers = new Set(mentionUserIds);
+      const now = Date.now();
+      const presence = await this.prisma.db.chatPresence.findMany({
+        where: { organizationId, userId: { in: memberIds } },
+        select: { userId: true, visible: true, lastSeenAt: true },
+      });
+      const visibleNow = new Set(
+        presence
+          .filter(
+            (row) =>
+              row.visible && now - new Date(row.lastSeenAt).getTime() < 45_000,
+          )
+          .map((row) => row.userId),
+      );
+      const follows = threadRootId
+        ? await this.prisma.db.chatThreadFollow.findMany({
+            where: {
+              organizationId,
+              threadRootId,
+              userId: { in: memberIds },
+            },
+            select: { userId: true },
+          })
+        : [];
+      const followed = new Set(follows.map((row) => row.userId));
+      const isDm = channel.type !== ChatChannelType.CHANNEL;
+      const isBigChannel =
+        channel.type === ChatChannelType.CHANNEL && members.length > 8;
+      const recipients: string[] = [];
+
+      for (const member of members) {
+        if (member.userId === authorId) continue;
+        if (visibleNow.has(member.userId)) continue;
+        if (member.notificationLevel === 'DISABLED') continue;
+
+        const directMention = mentionedUsers.has(member.userId);
+        const channelMention = mentionsChannel && channel.allowChannelMention;
+        const mentioned = directMention || channelMention;
+        const followHit = threadRootId ? followed.has(member.userId) : false;
+        const level =
+          member.notificationLevel === 'DEFAULT' && isBigChannel
+            ? 'MENTIONS_ONLY'
+            : member.notificationLevel;
+        let notify =
+          level === 'MENTIONS_ONLY'
+            ? mentioned
+            : level === 'FOCUSED'
+              ? isDm || mentioned || followHit
+              : isDm || mentioned || followHit || channel.type === 'CHANNEL';
+
+        const muted =
+          Boolean(member.mutedUntil) &&
+          new Date(member.mutedUntil as Date).getTime() > now;
+        if (muted) {
+          notify = directMention || channelMention;
+        }
+        if (notify) recipients.push(member.userId);
+      }
+      if (recipients.length === 0) return;
+
+      const author = await this.prisma.db.user.findUnique({
+        where: { id: authorId },
+        select: { name: true },
+      });
+      const authorName = author?.name ?? 'A teammate';
+      const title = isDm ? authorName : `#${channel.name ?? 'channel'}`;
+      const preview = isDm
+        ? `New message from ${authorName}`
+        : `${authorName}: ${body.replace(/\s+/g, ' ').slice(0, 140)}`;
+      await this.notifications.sendPushToUsers(recipients, {
+        title,
+        body: preview,
+        url: `/chat?c=${channel.id}`,
+        tag: `chat-${channel.id}`,
+      });
+    } catch {
+      // Push is best-effort and must never fail the message send.
+    }
   }
 
   private async recordEvent(

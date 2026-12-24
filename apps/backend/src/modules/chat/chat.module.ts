@@ -8,8 +8,10 @@ import { ChatFlagGuard } from './chat-flag.guard';
 import { ChatRealtimeService } from './chat-realtime.service';
 import { ChatService } from './chat.service';
 import { ChatStreamService } from './chat-stream.service';
+import { NotificationsModule } from '../notifications/notifications.module';
 
 @Module({
+  imports: [NotificationsModule],
   controllers: [ChatController, ChatAvailabilityController],
   providers: [
     ChatService,

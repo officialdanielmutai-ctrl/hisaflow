@@ -1,4 +1,4 @@
-﻿/// <reference lib="webworker" />
+/// <reference lib="webworker" />
 import { defaultCache } from "@serwist/next/worker";
 import type { PrecacheEntry, SerwistGlobalConfig } from "serwist";
 import { NetworkOnly, Serwist } from "serwist";
@@ -41,7 +41,9 @@ self.addEventListener("push", (event) => {
       icon: "/icons/icon-192.png",
       badge: "/icons/icon-192.png",
       vibrate: [200, 100, 200],
-      tag: "hisaflow-alert",   // replaces previous notification instead of stacking
+      // Chat passes a per-chat tag so a busy channel updates one notification
+      // instead of stacking twenty; other alerts keep the original tag.
+      tag: data.tag || "hisaflow-alert",
       renotify: true,
       requireInteraction: false,
       data: { url: data.url || "/alerts" },

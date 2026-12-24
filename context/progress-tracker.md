@@ -13,6 +13,33 @@ Update this file after every meaningful implementation change.
 
 ## Completed
 
+- **2026-12-24 — Team Chat v1 core (branch `feat/team-chat-v1`, rollback tag
+  `pre-team-chat-build-backup` at `6438857`).** Docs: `docs/chat/DECISIONS.md`,
+  `docs/chat/FOUND_ISSUES.md`, `docs/chat/PROGRESS.md`; framework committed as
+  `HisaFlow Team Chat Build Framework.md`.
+  - **Layers done:** 0 audit/decisions · 1 data + core API (new additive
+    migration `20261224000000_add_team_chat`, 14 tables/enums for channels,
+    members, messages w/ seq + clientMessageId idempotency, reactions, mentions,
+    follows, saves, pins, attachments, linked records, events, presence; new
+    `canManageChat` permission OWNER/MANAGER baseline; `TierFeature.TeamChat`
+    Team/Growth; `team_chat` flag **off by default**) · 2 realtime (SSE
+    `/chat/stream` replay + 25 s heartbeat + membership filter, `/chat/events`
+    cursor fallback, PostgreSQL LISTEN/NOTIFY bus, typing/presence) · 3 UI
+    shell (`/chat` lazy route, Chat nav entry + unread badge desktop/mobile,
+    list filters/pins, conversation, optimistic composer + localStorage outbox
+    retry, SSE/polling) · 4 depth (threads, reactions, mentions, edit/delete
+    tombstone, pin/save, notification levels/mute/pin/close DM, archive, add
+    members, new channel/DM modal, public channel discovery/join) · 5 push
+    (per-user `sendPushToUsers`, per-chat level/mute/follow/mention routing,
+    presence suppression, grouped `chat-<id>` tag, DM preview privacy).
+  - **Gates:** typechecks all ✅, format ✅, lint ✅ (warnings only), theme 14/14
+    + CSS unchanged, frontend 565/565, admin 12/12, backend unit 1074/1075
+    (only pre-existing gateway allowlist failure), backend e2e 53/53 (5
+    suites; new chat e2e 11), build 5/5.
+  - **Still pending:** Layer 6 attachments (tables exist, endpoints/UI not
+    built), Layer 7 search/activity/sections (mute/close/pin/archive done),
+    Layer 8 record cards/message→note/#alerts/templates, Layer 9 hardening.
+    Chat stays dark until the flag is turned on for a Team/Growth org.
 - **2026-12-23 (evening) — Chemist fake-proposal guard, ISP revenue includes
   stock sales, permanent inventory delete via right-click/long-press (branch
   `fix/assistant-sales-isp-revenue-delete`, rollback tag
