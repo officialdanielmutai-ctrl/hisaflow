@@ -16,7 +16,7 @@
 | 3 | Pack levels | ✅ Done | migration `20261229020000_add_pack_levels`: PackagingUnit `parentLevelId` (self relation), `unitsPerParent`, `canSell/canBuy/canCount`; legacy rows stay base levels (quantityPerUnit absolute). Pure helpers `computePackLevelBaseQuantities` (validates cycles / positive integer factors / missing parent) + `formatMixedQuantity`. `PackLevelsService` + `GET /stock/pack-levels/:variantId`, `POST /stock/pack-levels` (owner/manager; one base level per variant, duplicate names rejected), `GET /stock/pack-levels/barcode/:code`. `StockLotsService.receive` and `TransactionsService.create` accept `packLevelId`, convert entered count → base units, honour canBuy/canSell, store `enteredQuantity` + `enteredPackLevelId`; pack `sellingPrice` used per base unit when no tier price. 5 unit + e2e capsule→can→box scenario |
 | 4 | Products + receiving UX | ◐ In progress | `Product.brand` (migration `20261229030000_add_product_brand`, CreateProductDto, product create); ReceiveStockSheet now lot-aware: calls `POST /stock/receive`, pack level uses `packLevelId` (baseQuantity fallback quantityPerUnit), tracked variants collect lot / expiry (required for LOT_EXPIRY) / unit cost / supplier; frontend types extended (trackingMode, baseUnit, pack hierarchy fields, brand) + receiveStock helper. Remaining: add-variant/add-batch shortcuts, refreshed matching offers, brand edit UI, assistant tools on the new flows, merge tool (deferred F2) |
 | 5 | Analytics engine | ◐ In progress (core service + endpoints done) | `StockAnalyticsService` + `GET /stock/analytics/products/:productId`, `/analytics/brands/:brand`, `/analytics/overview`. EAT day windows today/7d/30d/90d with previous equal period & change%; units sold from SALE ledger `quantityChange`, revenue from `netRevenue` snapshot, COGS from `costOfGoods`, gross profit/margin; velocity, days of cover, sell-through, reorder point, ABC (80/15/5 cumulative), movement class, revenue/gross-profit share, rank; `includesEstimated` flag; staff responses redact finance fields; org isolation. Remaining: projected waste, optional rollup, backfill of legacy estimated snapshots, page wiring |
-| 6 | Pages | ☐ Pending | inventory overview upgrade, `/inventory/[productId]`, brand page, lots/pack levels screens, empty states, theme + a11y |
+| 6 | Pages | ◐ In progress (dedicated product + brand pages shipped) | `services/stock-analytics.service.ts` (types, getters, `formatChangePct`, `coverSentence`); shared `StockPaceCards` (today/7d/30d/90d, change %, includes-estimates, finance-aware); **`/inventory/[productId]`** page: header chips (on hand, days cover, movement, ABC), pace cards, business outlook (sell-through, ABC, rank, revenue/GP share, reorder point, 30-day margin, cover sentence), staff finance note, brand link; **`/inventory/brands/[brand]`** page: rolled-up pace + outlook + product links; ProductCard name links to the product page. Remaining: overview upgrade (7-day pace/trend/expiry filters), lots/pack-levels/movements sections, charts, full a11y/theme pass |
 | 7 | Alerts and actions | ☐ Pending | near-expiry, low cover, dead stock, projected waste via alerts/push; write-off/quarantine/return; assistant questions |
 | 8 | Harden and release | ☐ Pending | load/soak, nightly invariant job, production dry-run, staged rollout, runbook |
 
@@ -259,3 +259,28 @@
   - Still open in Layer 5: projected waste, optional daily rollup table,
     backfilling estimated snapshots on legacy rows, slow-query check; and
     Layer 6 page wiring (dedicated product/brand pages).
+
+- **2026-12-29 — Layer 6 slice 1 (product + brand analytics pages)**:
+  - Backend product outlook now also returns 30-day `marginPct` (finance-gated
+    with the rest of the outlook).
+  - Frontend `stock-analytics.service.ts`: typed responses + getters for
+    product/brand/overview + `formatChangePct` / `coverSentence` helpers.
+  - Shared `StockPaceCards`: Today / 7 / 30 / 90 days with units, average per
+    day, revenue + revenue change (finance roles), unit change % and an
+    "includes estimates" tag.
+  - New route **`/inventory/[productId]`**: back link, name/brand/category,
+    chips (on hand, days of cover, movement class, ABC for finance roles),
+    pace cards, business outlook (cover sentence, on hand, days of cover,
+    sell-through, movement, ABC, revenue rank, revenue share, GP share,
+    reorder point, 30-day margin), staff note that cost/margin/share are
+    hidden, brand link; loading / error / empty states.
+  - New route **`/inventory/brands/[brand]`**: rolled-up pace cards, outlook
+    (on hand, days of cover, sell-through) and linked product list.
+  - `ProductCard` product name links to `/inventory/[productId]`
+    (`stopPropagation` keeps existing card click behaviour).
+  - New frontend helper spec (3 tests) → frontend **573/573** (67 files) ·
+    `pnpm build` 5/5 · format ✅ · lint ✅ · backend + frontend typecheck ✅ ·
+    stock-analytics e2e rerun **4/4**.
+  - Remaining Layer 6: inventory overview upgrade (7-day pace/trend/ABC/expiry
+    filters), per-variant lots / pack levels / movements sections on the
+    product page, lazy charts, full keyboard/screen-reader/theme pass.
