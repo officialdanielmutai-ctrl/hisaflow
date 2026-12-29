@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Param, Post, UseGuards } from '@nestjs/common';
+import { Body, Controller, Get, Param, Patch, Post, UseGuards } from '@nestjs/common';
 import { ClerkAuthGuard } from '../../core/guards/clerk-auth.guard';
 import { RolesGuard } from '../../core/guards/roles.guard';
 import { Roles, AppRole } from '../../core/decorators/roles.decorator';
@@ -7,7 +7,11 @@ import { CurrentUser } from '../../core/decorators/current-user.decorator';
 import { StockLotsService } from './stock-lots.service';
 import { StockInvariantsService } from './stock-invariants.service';
 import { StockBackfillService } from './stock-backfill.service';
-import { ReceiveStockDto } from './dto/stock.dto';
+import {
+  ReceiveStockDto,
+  UpdateLotStatusDto,
+  WriteOffLotDto,
+} from './dto/stock.dto';
 import { CreatePackLevelDto } from './dto/pack-level.dto';
 import { PackLevelsService } from './pack-levels.service';
 import { StockAnalyticsService } from './stock-analytics.service';
@@ -105,6 +109,29 @@ export class StockController {
   @Post('backfill')
   backfillApply(@OrgContext() orgId: string) {
     return this.stockBackfill.apply(orgId);
+  }
+
+  /** Write off a lot's remaining quantity (WASTAGE movement, lot override). */
+  @Roles(AppRole.OWNER, AppRole.MANAGER)
+  @Post('lots/:lotId/write-off')
+  writeOffLot(
+    @Param('lotId') lotId: string,
+    @Body() dto: WriteOffLotDto,
+    @OrgContext() orgId: string,
+    @CurrentUser() user: { id?: string },
+  ) {
+    return this.stockLots.writeOffLot(orgId, user?.id, lotId, dto.reason);
+  }
+
+  /** Quarantine, recall or re-activate a lot (no quantity change). */
+  @Roles(AppRole.OWNER, AppRole.MANAGER)
+  @Patch('lots/:lotId/status')
+  updateLotStatus(
+    @Param('lotId') lotId: string,
+    @Body() dto: UpdateLotStatusDto,
+    @OrgContext() orgId: string,
+  ) {
+    return this.stockLots.updateLotStatus(orgId, lotId, dto.status);
   }
 }
 

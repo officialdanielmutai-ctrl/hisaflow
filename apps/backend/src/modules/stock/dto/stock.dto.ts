@@ -1,4 +1,5 @@
 import {
+  IsIn,
   IsNotEmpty,
   IsNumber,
   IsOptional,
@@ -52,4 +53,16 @@ export class ReceiveStockDto {
   @IsOptional()
   @IsString()
   packLevelId?: string;
+}
+
+export class WriteOffLotDto {
+  /** e.g. EXPIRED, DAMAGED, RETURN_TO_SUPPLIER; defaults to EXPIRED. */
+  @IsOptional()
+  @IsString()
+  reason?: string;
+}
+
+export class UpdateLotStatusDto {
+  @IsIn(['ACTIVE', 'QUARANTINED', 'RECALLED', 'EXPIRED'])
+  status!: 'ACTIVE' | 'QUARANTINED' | 'RECALLED' | 'EXPIRED';
 }

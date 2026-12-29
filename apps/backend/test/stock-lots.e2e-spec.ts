@@ -568,4 +568,92 @@ describe('Stock lots — FEFO and expiry (e2e, real Postgres)', () => {
     });
     expect(allowed.status).toBe(201);
   });
+
+  it('writes off an expired lot as WASTAGE with the lot override and marks it depleted', async () => {
+    const { org, owner, item } = await seedOrg('WriteOff', 'LOT_EXPIRY');
+    await receive(org.id, item.id, 8, 'OLD', '2020-01-01', 10);
+    const lot = await prisma.db.stockBatch.findFirstOrThrow({
+      where: { organizationId: org.id, inventoryItemId: item.id },
+    });
+
+    const response = await request(app, `/stock/lots/${lot.id}/write-off`, {
+      method: 'POST',
+      orgId: org.id,
+      userId: owner.id,
+      body: { reason: 'EXPIRED' },
+    });
+    expect(response.status).toBe(201);
+    expect(response.body.writtenOff).toBe(8);
+    expect(response.body.newQuantity).toBe(0);
+
+    const after = await prisma.db.stockBatch.findUniqueOrThrow({
+      where: { id: lot.id },
+    });
+    expect(after.quantity.toString()).toBe('0');
+    expect(after.status).toBe('DEPLETED');
+    const refreshed = await prisma.db.inventoryItem.findUniqueOrThrow({
+      where: { id: item.id },
+    });
+    expect(refreshed.quantity.toString()).toBe('0');
+
+    const ledger = await prisma.db.inventoryTransaction.findFirstOrThrow({
+      where: { organizationId: org.id, type: 'WASTAGE' },
+    });
+    expect(ledger.reason).toBe('EXPIRED');
+    expect(ledger.quantityChange.toString()).toBe('-8');
+    const links = await prisma.db.inventoryTransactionLot.findMany({
+      where: { transactionId: ledger.id },
+    });
+    expect(links).toHaveLength(1);
+    expect(links[0].lotId).toBe(lot.id);
+  });
+
+  it('quarantining a lot blocks selling it until re-activated', async () => {
+    const { org, owner, item } = await seedOrg('Quarantine', 'LOT');
+    await receive(org.id, item.id, 10, 'Q1', '2027-01-01', 10);
+    const lot = await prisma.db.stockBatch.findFirstOrThrow({
+      where: { organizationId: org.id, inventoryItemId: item.id },
+    });
+
+    const quarantine = await request(
+      app,
+      `/stock/lots/${lot.id}/status`,
+      {
+        method: 'PATCH',
+        orgId: org.id,
+        userId: owner.id,
+        body: { status: 'QUARANTINED' },
+      },
+    );
+    expect(quarantine.status).toBe(200);
+    expect(quarantine.body.status).toBe('QUARANTINED');
+
+    const blocked = await request(app, '/transactions', {
+      method: 'POST',
+      orgId: org.id,
+      userId: owner.id,
+      body: { itemId: item.id, type: 'SALE', quantity: 1 },
+    });
+    expect(blocked.status).toBe(400);
+
+    const reactivate = await request(
+      app,
+      `/stock/lots/${lot.id}/status`,
+      {
+        method: 'PATCH',
+        orgId: org.id,
+        userId: owner.id,
+        body: { status: 'ACTIVE' },
+      },
+    );
+    expect(reactivate.status).toBe(200);
+    const allowed = await request(app, '/transactions', {
+      method: 'POST',
+      orgId: org.id,
+      userId: owner.id,
+      body: { itemId: item.id, type: 'SALE', quantity: 1 },
+    });
+    expect(allowed.status).toBe(201);
+    expect(allowed.body.newQuantity).toBe(9);
+  });
 });

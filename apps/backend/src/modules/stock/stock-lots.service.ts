@@ -91,4 +91,64 @@ export class StockLotsService {
       lot,
     };
   }
+
+  /**
+   * Write off one lot's remaining quantity as a WASTAGE movement with the lot
+   * override (reason defaults to EXPIRED). The lot ends DEPLETED and the loss
+   * is measured in the ledger.
+   */
+  async writeOffLot(
+    organizationId: string,
+    actorId: string | undefined,
+    lotId: string,
+    reason?: string,
+  ) {
+    const lot = await this.prisma.db.stockBatch.findFirst({
+      where: { id: lotId, organizationId },
+      include: { inventoryItem: { select: { id: true, trackingMode: true } } },
+    });
+    if (!lot) throw new NotFoundException('Lot not found');
+    if (lot.inventoryItem.trackingMode === 'NONE') {
+      throw new BadRequestException('This variant is not lot-tracked.');
+    }
+    const quantity = Math.round(Number(lot.quantity) * 1000) / 1000;
+    if (quantity <= 0) {
+      throw new BadRequestException('This lot has no remaining stock.');
+    }
+    const movement = await this.stockMovement.move({
+      organizationId,
+      itemId: lot.inventoryItemId,
+      type: TransactionType.WASTAGE,
+      direction: 'out',
+      quantity,
+      lotId: lot.id,
+      reason: reason?.trim() || 'EXPIRED',
+      actorId: actorId ?? null,
+      source: 'manual',
+      isEstimated: false,
+    });
+    return {
+      success: true,
+      lotId: lot.id,
+      writtenOff: quantity,
+      newQuantity: movement.newQuantity,
+      transactionId: movement.transaction.id,
+    };
+  }
+
+  /** Quarantine / recall / re-activate a lot (no quantity change). */
+  async updateLotStatus(
+    organizationId: string,
+    lotId: string,
+    status: 'ACTIVE' | 'QUARANTINED' | 'RECALLED' | 'EXPIRED',
+  ) {
+    const lot = await this.prisma.db.stockBatch.findFirst({
+      where: { id: lotId, organizationId },
+    });
+    if (!lot) throw new NotFoundException('Lot not found');
+    return this.prisma.db.stockBatch.update({
+      where: { id: lotId },
+      data: { status },
+    });
+  }
 }

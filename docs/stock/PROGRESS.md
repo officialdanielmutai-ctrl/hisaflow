@@ -17,7 +17,7 @@
 | 4 | Products + receiving UX | ◐ In progress | `Product.brand` (migration `20261229030000_add_product_brand`, CreateProductDto, product create); ReceiveStockSheet now lot-aware: calls `POST /stock/receive`, pack level uses `packLevelId` (baseQuantity fallback quantityPerUnit), tracked variants collect lot / expiry (required for LOT_EXPIRY) / unit cost / supplier; frontend types extended (trackingMode, baseUnit, pack hierarchy fields, brand) + receiveStock helper. Remaining: add-variant/add-batch shortcuts, refreshed matching offers, brand edit UI, assistant tools on the new flows, merge tool (deferred F2) |
 | 5 | Analytics engine | ◐ In progress (core service + endpoints done) | `StockAnalyticsService` + `GET /stock/analytics/products/:productId`, `/analytics/brands/:brand`, `/analytics/overview`. EAT day windows today/7d/30d/90d with previous equal period & change%; units sold from SALE ledger `quantityChange`, revenue from `netRevenue` snapshot, COGS from `costOfGoods`, gross profit/margin; velocity, days of cover, sell-through, reorder point, ABC (80/15/5 cumulative), movement class, revenue/gross-profit share, rank; `includesEstimated` flag; staff responses redact finance fields; org isolation. Remaining: projected waste, optional rollup, backfill of legacy estimated snapshots, page wiring |
 | 6 | Pages | ◐ In progress (dedicated product + brand pages shipped) | `services/stock-analytics.service.ts` (types, getters, `formatChangePct`, `coverSentence`); shared `StockPaceCards` (today/7d/30d/90d, change %, includes-estimates, finance-aware); **`/inventory/[productId]`** page: header chips (on hand, days cover, movement, ABC), pace cards, business outlook (sell-through, ABC, rank, revenue/GP share, reorder point, 30-day margin, cover sentence), staff finance note, brand link; **`/inventory/brands/[brand]`** page: rolled-up pace + outlook + product links; ProductCard name links to the product page. Remaining: overview upgrade (7-day pace/trend/expiry filters), lots/pack-levels/movements sections, charts, full a11y/theme pass |
-| 7 | Alerts and actions | ☐ Pending | near-expiry, low cover, dead stock, projected waste via alerts/push; write-off/quarantine/return; assistant questions |
+| 7 | Alerts and actions | ◐ In progress (lot actions shipped) | `StockMovementService` lot override (`lotId`) for explicit out movements: expired/quarantined lots allowed only with the override; SALE still blocks expired unless `allowSellExpired`; WASTAGE allowed on expired. `POST /stock/lots/:lotId/write-off` (OWNER/MANAGER): WASTAGE movement for the remaining lot quantity, reason defaults EXPIRED, lot → DEPLETED, ledger link + loss recorded. `PATCH /stock/lots/:lotId/status` (OWNER/MANAGER): ACTIVE / QUARANTINED / RECALLED / EXPIRED with no quantity change; quarantined lots are skipped by sales, re-activating restores selling. Remaining: near-expiry / low cover / dead stock / projected-waste alerts through alerts+push, return-to-supplier, assistant questions |
 | 8 | Harden and release | ◐ In progress (feature flag wired) | `StockAccessService` + `STOCK_LOTS_FLAG = 'stock_lots'` (off by default; ORGANIZATION > BUSINESS_TYPE > GLOBAL, stable rollout bucket); `StockEnabledGuard` on all new `/stock/*` endpoints; ungated `GET /stock/availability`. Still to do: nightly invariant job, load/soak, production dry-run, staged rollout, runbook, materialised EXPIRED job |
 
 ## Baseline before the stock upgrade (recorded at `a2966fe`)
@@ -303,3 +303,25 @@
     201. stock-lots **8/8**, stock-analytics **4/4**, backend typecheck ✅.
   - Still open (Layer 8): nightly invariant job + alerts, load/soak, production
     dry-run, staged rollout, runbook; materialised EXPIRED status job.
+
+- **2026-12-29 — Layer 7 slice 1 (write-off / quarantine actions)**:
+  - `StockMovementInput.lotId` explicit lot override: allocation filters to that
+    lot; status filter is bypassed for the explicit lot; expired lots are
+    blocked only for SALE (unless `allowSellExpired`), so WASTAGE write-offs of
+    expired stock succeed.
+  - `StockLotsService.writeOffLot` + `POST /stock/lots/:lotId/write-off`
+    (OWNER/MANAGER): requires the variant to be lot-tracked, quantity > 0;
+    records a WASTAGE movement for the whole remaining lot through the movement
+    service with the lot override, reason (default `EXPIRED`); the allocator
+    marks the lot DEPLETED and writes the lot link.
+  - `StockLotsService.updateLotStatus` + `PATCH /stock/lots/:lotId/status`
+    (OWNER/MANAGER): ACTIVE | QUARANTINED | RECALLED | EXPIRED, no quantity
+    change; quarantined lots are skipped by SALE allocation and re-activating
+    restores selling.
+  - e2e stock-lots **10/10** (new: expired lot write-off → WASTAGE reason
+    EXPIRED quantityChange −8, item quantity 0, lot DEPLETED, transaction-lot
+    link; quarantine → sale 400, re-activate → sale 201, quantity 9).
+    Backend typecheck ✅.
+  - Remaining Layer 7: alerts (near-expiry, low cover, dead stock, projected
+    waste) through the existing alerts + push systems; return-to-supplier;
+    assistant stock questions.

@@ -36,6 +36,11 @@ export interface StockMovementInput {
   /** Optional context-rich message used when the out guard trips. */
   insufficientStockMessage?: string;
   /**
+   * Layer 7: explicit lot override for a tracked `out` movement (write-off,
+   * return-to-supplier). The caller must record the reason.
+   */
+  lotId?: string;
+  /**
    * Layer 2: receiving a lot-tracked variant must say which lot arrived.
    * The movement creates the lot (ACTIVE) and links it to its ledger row.
    */
@@ -199,6 +204,7 @@ export class StockMovementService {
           organizationId: input.organizationId,
           inventoryItemId: input.itemId,
           quantity: { gt: 0 },
+          ...(input.lotId ? { id: input.lotId } : {}),
         },
         orderBy: [{ expiryDate: { sort: 'asc', nulls: 'last' } }, { receivedAt: 'asc' }],
       });
@@ -206,13 +212,13 @@ export class StockMovementService {
       let sawExpired = false;
       for (const lot of lots) {
         if (remaining <= 0) break;
-        if (String(lot.status) !== 'ACTIVE') continue;
+        if (String(lot.status) !== 'ACTIVE' && !input.lotId) continue;
         const expired = lot.expiryDate
           ? new Date(lot.expiryDate).getTime() < now.getTime()
           : false;
         if (expired) {
           sawExpired = true;
-          if (!allowSellExpired) continue;
+          if (input.type === 'SALE' && !allowSellExpired) continue;
         }
         const lotQuantity = round3(Number(lot.quantity));
         const take = Math.min(lotQuantity, remaining);
