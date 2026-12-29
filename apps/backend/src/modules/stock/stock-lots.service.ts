@@ -152,6 +152,60 @@ export class StockLotsService {
     });
   }
 
+  /**
+   * Return part (or all) of a lot to the supplier: guarded `out` movement of
+   * type RETURN with the explicit lot override; the ledger records the reason.
+   */
+  async returnToSupplier(
+    organizationId: string,
+    actorId: string | undefined,
+    lotId: string,
+    quantity?: number,
+    reason?: string,
+  ) {
+    const lot = await this.prisma.db.stockBatch.findFirst({
+      where: { id: lotId, organizationId },
+      include: { inventoryItem: { select: { id: true, trackingMode: true } } },
+    });
+    if (!lot) throw new NotFoundException('Lot not found');
+    if (lot.inventoryItem.trackingMode === 'NONE') {
+      throw new BadRequestException('This variant is not lot-tracked.');
+    }
+    const remaining = Math.round(Number(lot.quantity) * 1000) / 1000;
+    if (remaining <= 0) {
+      throw new BadRequestException('This lot has no remaining stock.');
+    }
+    const amount =
+      quantity === undefined ? remaining : Math.round(quantity * 1000) / 1000;
+    if (!Number.isFinite(amount) || amount <= 0) {
+      throw new BadRequestException('Return quantity must be greater than zero.');
+    }
+    if (amount > remaining) {
+      throw new BadRequestException(
+        `Return quantity exceeds the lot remainder (${remaining}).`,
+      );
+    }
+    const movement = await this.stockMovement.move({
+      organizationId,
+      itemId: lot.inventoryItemId,
+      type: TransactionType.RETURN,
+      direction: 'out',
+      quantity: amount,
+      lotId: lot.id,
+      reason: reason?.trim() || 'RETURN_TO_SUPPLIER',
+      actorId: actorId ?? null,
+      source: 'manual',
+      isEstimated: false,
+    });
+    return {
+      success: true,
+      lotId: lot.id,
+      returned: amount,
+      newQuantity: movement.newQuantity,
+      transactionId: movement.transaction.id,
+    };
+  }
+
   /** Lots for one variant in FEFO order, with days-to-expiry. */
   async listLots(organizationId: string, itemId?: string) {
     if (!itemId) throw new BadRequestException('itemId is required');

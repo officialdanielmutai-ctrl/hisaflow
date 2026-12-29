@@ -9,6 +9,7 @@ import { StockInvariantsService } from './stock-invariants.service';
 import { StockBackfillService } from './stock-backfill.service';
 import {
   ReceiveStockDto,
+  ReturnToSupplierDto,
   UpdateLotStatusDto,
   WriteOffLotDto,
 } from './dto/stock.dto';
@@ -172,6 +173,24 @@ export class StockController {
     @OrgContext() orgId: string,
   ) {
     return this.stockLots.updateLotStatus(orgId, lotId, dto.status);
+  }
+
+  /** Return part or all of a lot to the supplier (RETURN movement, lot override). */
+  @Roles(AppRole.OWNER, AppRole.MANAGER)
+  @Post('lots/:lotId/return-to-supplier')
+  returnToSupplier(
+    @Param('lotId') lotId: string,
+    @Body() dto: ReturnToSupplierDto,
+    @OrgContext() orgId: string,
+    @CurrentUser() user: { id?: string },
+  ) {
+    return this.stockLots.returnToSupplier(
+      orgId,
+      user?.id,
+      lotId,
+      dto.quantity,
+      dto.reason,
+    );
   }
 }
 

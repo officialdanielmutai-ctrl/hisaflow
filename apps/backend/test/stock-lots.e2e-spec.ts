@@ -791,4 +791,76 @@ describe('Stock lots — FEFO and expiry (e2e, real Postgres)', () => {
       ),
     ).toBe(true);
   });
+
+  it('returns part of a lot to the supplier as a RETURN movement and depletes it when empty', async () => {
+    const { org, owner, item } = await seedOrg('Return', 'LOT_EXPIRY');
+    await receive(org.id, item.id, 10, 'RET', '2027-04-01', 12);
+    const lot = await prisma.db.stockBatch.findFirstOrThrow({
+      where: { organizationId: org.id, inventoryItemId: item.id },
+    });
+
+    const partial = await request(
+      app,
+      `/stock/lots/${lot.id}/return-to-supplier`,
+      {
+        method: 'POST',
+        orgId: org.id,
+        userId: owner.id,
+        body: { quantity: 3 },
+      },
+    );
+    expect(partial.status).toBe(201);
+    expect(partial.body.returned).toBe(3);
+    expect(partial.body.newQuantity).toBe(7);
+    const afterPartial = await prisma.db.stockBatch.findUniqueOrThrow({
+      where: { id: lot.id },
+    });
+    expect(afterPartial.quantity.toString()).toBe('7');
+    expect(afterPartial.status).toBe('ACTIVE');
+
+    const ledger = await prisma.db.inventoryTransaction.findFirstOrThrow({
+      where: { organizationId: org.id, type: 'RETURN' },
+    });
+    expect(ledger.reason).toBe('RETURN_TO_SUPPLIER');
+    expect(ledger.quantityChange.toString()).toBe('-3');
+    const links = await prisma.db.inventoryTransactionLot.findMany({
+      where: { transactionId: ledger.id },
+    });
+    expect(links).toHaveLength(1);
+    expect(Number(links[0].quantity)).toBe(3);
+
+    const tooMuch = await request(
+      app,
+      `/stock/lots/${lot.id}/return-to-supplier`,
+      {
+        method: 'POST',
+        orgId: org.id,
+        userId: owner.id,
+        body: { quantity: 99 },
+      },
+    );
+    expect(tooMuch.status).toBe(400);
+
+    const rest = await request(
+      app,
+      `/stock/lots/${lot.id}/return-to-supplier`,
+      {
+        method: 'POST',
+        orgId: org.id,
+        userId: owner.id,
+        body: {},
+      },
+    );
+    expect(rest.status).toBe(201);
+    expect(rest.body.returned).toBe(7);
+    expect(rest.body.newQuantity).toBe(0);
+    const afterRest = await prisma.db.stockBatch.findUniqueOrThrow({
+      where: { id: lot.id },
+    });
+    expect(afterRest.status).toBe('DEPLETED');
+    const refreshed = await prisma.db.inventoryItem.findUniqueOrThrow({
+      where: { id: item.id },
+    });
+    expect(refreshed.quantity.toString()).toBe('0');
+  });
 });

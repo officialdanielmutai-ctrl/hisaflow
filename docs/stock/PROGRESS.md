@@ -383,3 +383,7 @@
 - **2026-12-29 — Layer 7 slice 4 (push on alert transition)**:
   - `StockMovementModule` imports `NotificationsModule`; `StockAlertsService` optionally injects `NotificationsService`. During `syncAlerts`, the existing Alert row status is read first; when the condition transitions to active (no row → created, or a RESOLVED row re-opens) it sends `sendPushToOrganization(orgId, {title, body: description, url:'/inventory'})`. Subsequent syncs of an already-UNRESOLVED alert do not re-push. Failures are swallowed (`.catch`) so alert sync never fails on push.
   - e2e stock-lots 12/12 still pass with NotificationsModule loaded; backend typecheck ✅. (Push delivery itself has no VAPID in tests → sender no-ops, consistent with existing alerts push coverage.)
+
+- **2026-12-29 — Layer 7 slice 5 (return to supplier)**:
+  - `ReturnToSupplierDto` + `StockLotsService.returnToSupplier` + `POST /stock/lots/:lotId/return-to-supplier` (OWNER/MANAGER, flag-gated): for a lot-tracked lot with stock, returns the requested quantity (defaults to the whole remaining lot) as a `RETURN` movement with the explicit lot override, reason defaults `RETURN_TO_SUPPLIER`; validates quantity > 0 and ≤ remainder; explicit-lot path allows it on expired/quarantined stock; the lot auto-depletes when empty.
+  - e2e stock-lots 13/13: receive 10 → return 3 (201 returned 3, newQuantity 7, lot ACTIVE, RETURN ledger −3 reason RETURN_TO_SUPPLIER, one lot link qty 3) → return 99 rejected 400 → return remainder 7 → lot 0 DEPLETED, item 0. Backend typecheck ✅.

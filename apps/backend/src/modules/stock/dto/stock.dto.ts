@@ -66,3 +66,15 @@ export class UpdateLotStatusDto {
   @IsIn(['ACTIVE', 'QUARANTINED', 'RECALLED', 'EXPIRED'])
   status!: 'ACTIVE' | 'QUARANTINED' | 'RECALLED' | 'EXPIRED';
 }
+
+export class ReturnToSupplierDto {
+  /** Units to return; defaults to the whole remaining lot. */
+  @IsOptional()
+  @IsNumber()
+  @Min(0.001)
+  quantity?: number;
+
+  @IsOptional()
+  @IsString()
+  reason?: string;
+}
