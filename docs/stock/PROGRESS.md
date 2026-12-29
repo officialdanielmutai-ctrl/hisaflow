@@ -363,3 +363,8 @@
   - Frontend helper `getStockAvailability` added.
   - Frontend typecheck ✅ · format:check ✅ · lint ✅ · frontend 573/573 · build 5/5 ✅.
   - Remaining Layer 6: lazy trend charts, fuller keyboard/screen-reader/theme pass; product overview expiry badge/filter still to wire.
+
+- **2026-12-29 — Layer 7 slice 3 (alert persistence + auto-resolve)**:
+  - Migration `20261229040000_add_stock_waste_alert_type` adds `STOCK_WASTE` to AlertType. `StockAlertsService.syncAlerts` + `POST /stock/alerts/sync` (OWNER/MANAGER): groups computed alerts per item+kind, upserts Alert rows keyed (organizationId,itemId,type) — NEAR_EXPIRY→EXPIRY_RISK (CRITICAL if already expired), LOW_COVER→LOW_STOCK, DEAD_STOCK→DEAD_STOCK, PROJECTED_WASTE→STOCK_WASTE; reopens on update, auto-resolves UNRESOLVED rows of those four types whose condition has cleared. Returns `{synced, resolved}`.
+  - e2e stock-lots 11/11 (extended alerts test: sync creates 3 Alert rows DEAD_STOCK/EXPIRY_RISK/STOCK_WASTE, writing off the only lot then sync → synced 0, resolved 3, all RESOLVED). Backend typecheck ✅, migration applied to local hf-pg-test only.
+  - Still open for alerts: sending push notifications for these synced rows (existing AlertsService upsertAlert path owns push; sync writes Alert rows only), scheduled sync, return-to-supplier flow, assistant questions.

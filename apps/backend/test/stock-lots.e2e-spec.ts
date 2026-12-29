@@ -715,5 +715,43 @@ describe('Stock lots — FEFO and expiry (e2e, real Postgres)', () => {
       (alert: { kind: string }) => alert.kind === 'NEAR_EXPIRY',
     );
     expect('value' in staffNear).toBe(false);
+
+    // Persist the computed alerts as Alert rows.
+    const sync = await request(app, '/stock/alerts/sync', {
+      method: 'POST',
+      orgId: org.id,
+      userId: owner.id,
+    });
+    expect(sync.status).toBe(201);
+    expect(sync.body.synced).toBe(3);
+    expect(sync.body.resolved).toBe(0);
+    const persisted = await prisma.db.alert.findMany({
+      where: { organizationId: org.id },
+    });
+    expect(persisted.map((alert) => alert.type).sort()).toEqual([
+      'DEAD_STOCK',
+      'EXPIRY_RISK',
+      'STOCK_WASTE',
+    ]);
+
+    // Writing off the only lot clears all three conditions.
+    const writeOff = await request(app, `/stock/lots/${near.lotId}/write-off`, {
+      method: 'POST',
+      orgId: org.id,
+      userId: owner.id,
+      body: {},
+    });
+    expect(writeOff.status).toBe(201);
+    const syncAgain = await request(app, '/stock/alerts/sync', {
+      method: 'POST',
+      orgId: org.id,
+      userId: owner.id,
+    });
+    expect(syncAgain.body.synced).toBe(0);
+    expect(syncAgain.body.resolved).toBe(3);
+    const after = await prisma.db.alert.findMany({
+      where: { organizationId: org.id },
+    });
+    expect(after.every((alert) => alert.status === 'RESOLVED')).toBe(true);
   });
 });

@@ -39,6 +39,13 @@ export class StockController {
     return this.stockAlerts.list(orgId, user?.id);
   }
 
+  /** Persist the computed stock alerts as Alert rows (auto-resolves cleared ones). */
+  @Roles(AppRole.OWNER, AppRole.MANAGER)
+  @Post('alerts/sync')
+  syncStockAlerts(@OrgContext() orgId: string) {
+    return this.stockAlerts.syncAlerts(orgId);
+  }
+
   @Get('lots')
   lots(@OrgContext() orgId: string, @Query('itemId') itemId?: string) {
     return this.stockLots.listLots(orgId, itemId);

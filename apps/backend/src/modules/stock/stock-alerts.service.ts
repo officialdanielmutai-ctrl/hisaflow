@@ -1,4 +1,5 @@
 import { Injectable } from '@nestjs/common';
+import { AlertSeverity, AlertType } from '@prisma/client';
 import { PrismaService } from '../../infrastructure/prisma.service';
 import { StockAnalyticsService } from './stock-analytics.service';
 
@@ -205,5 +206,117 @@ export class StockAlertsService {
       },
       alerts,
     };
+  }
+
+  /**
+   * Persist the computed alerts into the existing `alerts` table (visible in
+   * the alerts UI). One alert per item + type (upsert); computed conditions
+   * that have cleared are auto-resolved. Push sending is still handled by the
+   * existing AlertsService flows only.
+   */
+  async syncAlerts(organizationId: string) {
+    const kindToType: Record<StockAlertKind, AlertType> = {
+      NEAR_EXPIRY: AlertType.EXPIRY_RISK,
+      LOW_COVER: AlertType.LOW_STOCK,
+      DEAD_STOCK: AlertType.DEAD_STOCK,
+      PROJECTED_WASTE: AlertType.STOCK_WASTE,
+    };
+    const report = await this.list(organizationId);
+    const groups = new Map<
+      string,
+      { kind: StockAlertKind; itemId: string; itemName: string; messages: string[]; worstDaysLeft: number | null }
+    >();
+    for (const alert of report.alerts) {
+      const key = `${alert.kind}:${alert.itemId}`;
+      const group = groups.get(key) ?? {
+        kind: alert.kind,
+        itemId: alert.itemId,
+        itemName: alert.itemName,
+        messages: [],
+        worstDaysLeft: null,
+      };
+      group.messages.push(alert.message);
+      if (alert.kind === 'NEAR_EXPIRY' && alert.daysLeft !== undefined) {
+        group.worstDaysLeft =
+          group.worstDaysLeft === null
+            ? alert.daysLeft
+            : Math.min(group.worstDaysLeft, alert.daysLeft);
+      }
+      groups.set(key, group);
+    }
+
+    let synced = 0;
+    const activeKeys = new Map<AlertType, Set<string>>();
+    for (const group of groups.values()) {
+      const type = kindToType[group.kind];
+      const set = activeKeys.get(type) ?? new Set<string>();
+      set.add(group.itemId);
+      activeKeys.set(type, set);
+      const severity =
+        group.kind === 'NEAR_EXPIRY' && (group.worstDaysLeft ?? 0) < 0
+          ? AlertSeverity.CRITICAL
+          : group.kind === 'DEAD_STOCK'
+            ? AlertSeverity.INFO
+            : AlertSeverity.WARNING;
+      const title =
+        group.kind === 'NEAR_EXPIRY'
+          ? `${group.itemName}: stock expiring soon`
+          : group.kind === 'LOW_COVER'
+            ? `${group.itemName}: low stock cover`
+            : group.kind === 'DEAD_STOCK'
+              ? `${group.itemName}: dead stock`
+              : `${group.itemName}: projected waste`;
+      const description = group.messages.slice(0, 3).join(' • ');
+      await this.prisma.db.alert.upsert({
+        where: {
+          organizationId_itemId_type: {
+            organizationId,
+            itemId: group.itemId,
+            type,
+          },
+        },
+        update: {
+          status: 'UNRESOLVED',
+          resolvedAt: null,
+          severity,
+          title,
+          description,
+          updatedAt: new Date(),
+        },
+        create: {
+          organizationId,
+          itemId: group.itemId,
+          type,
+          severity,
+          title,
+          description,
+        },
+      });
+      synced += 1;
+    }
+
+    let resolved = 0;
+    const allTypes = Object.values(kindToType);
+    for (const type of allTypes) {
+      const active = activeKeys.get(type) ?? new Set<string>();
+      const stale = await this.prisma.db.alert.findMany({
+        where: {
+          organizationId,
+          type,
+          status: 'UNRESOLVED',
+          NOT: { itemId: { in: [...active] } },
+        },
+        select: { id: true },
+      });
+      if (stale.length > 0) {
+        const result = await this.prisma.db.alert.updateMany({
+          where: { id: { in: stale.map((alert) => alert.id) } },
+          data: { status: 'RESOLVED', resolvedAt: new Date() },
+        });
+        resolved += result.count;
+      }
+    }
+
+    return { synced, resolved };
   }
 }
