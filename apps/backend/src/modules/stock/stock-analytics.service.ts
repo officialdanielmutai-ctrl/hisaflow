@@ -4,6 +4,7 @@ import {
   AppPermission,
   computeEffectivePermissions,
 } from '../../core/constants/permissions.constant';
+import { computePackLevelBaseQuantities } from './pack-levels';
 
 const EAT_MS = 3 * 60 * 60 * 1000;
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -275,7 +276,30 @@ export class StockAnalyticsService {
       where: { id: productId, organizationId },
       include: {
         variants: {
-          select: { id: true, quantity: true, leadTimeDays: true },
+          select: {
+            id: true,
+            name: true,
+            unit: true,
+            quantity: true,
+            reorderThreshold: true,
+            leadTimeDays: true,
+            sellingPrice: true,
+            costPrice: true,
+            packaging: {
+              select: {
+                id: true,
+                name: true,
+                quantityPerUnit: true,
+                parentLevelId: true,
+                unitsPerParent: true,
+                canSell: true,
+                canBuy: true,
+                canCount: true,
+                barcode: true,
+                sellingPrice: true,
+              },
+            },
+          },
         },
       },
     });
@@ -399,6 +423,51 @@ export class StockAnalyticsService {
       includeFinance,
       periods,
       outlook,
+      variants: product.variants.map((variant) => {
+        const nodes = variant.packaging.map((level) => ({
+          id: level.id,
+          name: level.name,
+          quantityPerUnit: level.quantityPerUnit,
+          parentLevelId: level.parentLevelId,
+          unitsPerParent: level.unitsPerParent,
+        }));
+        let quantities = new Map<string, number>();
+        try {
+          quantities = computePackLevelBaseQuantities(nodes);
+        } catch {
+          quantities = new Map();
+        }
+        return {
+          id: variant.id,
+          name: variant.name,
+          unit: variant.unit,
+          quantity: Number(variant.quantity),
+          reorderThreshold: Number(variant.reorderThreshold ?? 0),
+          leadTimeDays: variant.leadTimeDays ?? null,
+          sellingPrice:
+            variant.sellingPrice !== null ? Number(variant.sellingPrice) : null,
+          ...(includeFinance
+            ? {
+                costPrice:
+                  variant.costPrice !== null ? Number(variant.costPrice) : null,
+              }
+            : {}),
+          packaging: variant.packaging.map((level) => ({
+            id: level.id,
+            name: level.name,
+            quantityPerUnit: Number(level.quantityPerUnit),
+            baseQuantity: quantities.get(level.id) ?? Number(level.quantityPerUnit),
+            parentLevelId: level.parentLevelId,
+            unitsPerParent: level.unitsPerParent,
+            canSell: level.canSell,
+            canBuy: level.canBuy,
+            canCount: level.canCount,
+            barcode: level.barcode,
+            sellingPrice:
+              level.sellingPrice !== null ? Number(level.sellingPrice) : null,
+          })),
+        };
+      }),
     };
   }
 

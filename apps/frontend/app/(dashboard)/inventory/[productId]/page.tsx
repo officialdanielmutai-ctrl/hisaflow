@@ -10,7 +10,11 @@ import StockPaceCards from '@/components/inventory/StockPaceCards';
 import {
   coverSentence,
   getProductStockAnalytics,
+  getStockLots,
+  getStockMovements,
   type ProductStockAnalytics,
+  type StockLot,
+  type StockMovementRow,
 } from '@/services/stock-analytics.service';
 
 export default function ProductStockPage() {
@@ -24,6 +28,8 @@ export default function ProductStockPage() {
   const [data, setData] = useState<ProductStockAnalytics | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
+  const [lotsByVariant, setLotsByVariant] = useState<Record<string, StockLot[]>>({});
+  const [movements, setMovements] = useState<StockMovementRow[]>([]);
 
   useEffect(() => {
     let cancelled = false;
@@ -56,6 +62,42 @@ export default function ProductStockPage() {
     };
   }, [productId, organizationId, getToken]);
 
+  useEffect(() => {
+    let cancelled = false;
+    async function loadDetails() {
+      if (!data || !organizationId) return;
+      try {
+        const token = await getToken();
+        if (!token) return;
+        const variantsList = data.variants ?? [];
+        const results = await Promise.all(
+          variantsList.map((variant) =>
+            getStockLots(token, organizationId as string, variant.id),
+          ),
+        );
+        const map: Record<string, StockLot[]> = {};
+        variantsList.forEach((variant, index) => {
+          map[variant.id] = results[index]?.lots ?? [];
+        });
+        const movementResult = await getStockMovements(
+          token,
+          organizationId as string,
+          { productId: data.product.id },
+        );
+        if (!cancelled) {
+          setLotsByVariant(map);
+          setMovements(movementResult.movements);
+        }
+      } catch {
+        // Detail sections are supplementary; keep the analytics page usable.
+      }
+    }
+    void loadDetails();
+    return () => {
+      cancelled = true;
+    };
+  }, [data, organizationId, getToken]);
+
   if (loading) {
     return (
       <div className="p-6 text-sm text-[var(--color-text-secondary)]">
@@ -82,6 +124,9 @@ export default function ProductStockPage() {
 
   const { product, outlook, periods, includeFinance } = data;
   const hasFinance = includeFinance;
+  const variants = data.variants ?? [];
+  const money = (value: number) =>
+    `${currency} ${Math.round(value).toLocaleString()}`;
 
   return (
     <div className="mx-auto w-full max-w-4xl p-4 sm:p-6">
@@ -214,6 +259,118 @@ export default function ProductStockPage() {
           <p className="mt-3 text-xs text-[var(--color-text-muted)]">
             Cost, margin and revenue share are visible to owners and managers only.
           </p>
+        )}
+      </section>
+
+      <section className="mt-5">
+        <h2 className="mb-2 text-sm font-semibold text-[var(--color-text-secondary)]">
+          Variants, lots &amp; pack levels
+        </h2>
+        <div className="space-y-3">
+          {variants.map((variant) => (
+            <div
+              key={variant.id}
+              className="rounded-2xl border border-[var(--color-border)] bg-[var(--color-bg-surface)] p-4"
+            >
+              <div className="flex items-start justify-between gap-3">
+                <div>
+                  <p className="font-semibold text-[var(--color-text-primary)]">
+                    {variant.name}
+                  </p>
+                  <p className="text-xs text-[var(--color-text-muted)]">
+                    {variant.quantity} {variant.unit} on hand · reorder at{' '}
+                    {variant.reorderThreshold}
+                  </p>
+                </div>
+                <div className="text-right text-xs text-[var(--color-text-secondary)]">
+                  {variant.sellingPrice !== null && (
+                    <p>Sell {money(variant.sellingPrice)}</p>
+                  )}
+                  {hasFinance &&
+                    variant.costPrice !== undefined &&
+                    variant.costPrice !== null && (
+                      <p>Cost {money(variant.costPrice)}</p>
+                    )}
+                </div>
+              </div>
+              {variant.packaging.length > 0 && (
+                <div className="mt-2 flex flex-wrap gap-1.5">
+                  {variant.packaging.map((level) => (
+                    <span
+                      key={level.id}
+                      className="rounded-full bg-[var(--color-bg-base)] px-2 py-0.5 text-[11px] text-[var(--color-text-secondary)]"
+                    >
+                      {level.name} = {level.baseQuantity} {variant.unit}
+                      {level.barcode ? ` · ${level.barcode}` : ''}
+                    </span>
+                  ))}
+                </div>
+              )}
+              {(lotsByVariant[variant.id] ?? []).length > 0 && (
+                <ul className="mt-3 divide-y divide-[var(--color-border)] text-xs">
+                  {(lotsByVariant[variant.id] ?? []).map((lot) => (
+                    <li
+                      key={lot.id}
+                      className="flex flex-wrap items-center justify-between gap-2 py-1.5"
+                    >
+                      <span className="font-semibold">{lot.batchNumber}</span>
+                      <span className="text-[var(--color-text-muted)]">
+                        {lot.expiryDate
+                          ? new Date(lot.expiryDate).toLocaleDateString()
+                          : 'no expiry'}
+                        {lot.daysLeft !== null
+                          ? lot.daysLeft < 0
+                            ? ` · ${Math.abs(lot.daysLeft)}d overdue`
+                            : ` · ${lot.daysLeft}d left`
+                          : ''}
+                      </span>
+                      <span>
+                        {Number(lot.quantity)} {variant.unit}
+                      </span>
+                      <span className="rounded-full bg-[var(--color-bg-base)] px-2 py-0.5 text-[10px]">
+                        {lot.status}
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          ))}
+        </div>
+      </section>
+
+      <section className="mt-5">
+        <h2 className="mb-2 text-sm font-semibold text-[var(--color-text-secondary)]">
+          Recent movements
+        </h2>
+        {movements.length === 0 ? (
+          <p className="text-sm text-[var(--color-text-muted)]">No movements yet.</p>
+        ) : (
+          <ul className="divide-y divide-[var(--color-border)] rounded-2xl border border-[var(--color-border)] bg-[var(--color-bg-surface)]">
+            {movements.slice(0, 20).map((movement) => (
+              <li key={movement.id} className="px-4 py-2.5 text-xs">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="font-semibold">
+                    {movement.type} · {movement.item?.name ?? 'Item'}
+                  </span>
+                  <span>
+                    {Number(movement.quantityChange) > 0 ? '+' : ''}
+                    {Number(movement.quantityChange)} {movement.item?.unit ?? ''}
+                  </span>
+                </div>
+                <div className="mt-0.5 text-[var(--color-text-muted)]">
+                  {new Date(movement.createdAt).toLocaleString()}
+                  {movement.reason ? ` · ${movement.reason}` : ''}
+                  {movement.lotLinks && movement.lotLinks.length > 0
+                    ? ` · lots: ${movement.lotLinks
+                        .map((link) => link.lot?.batchNumber ?? '')
+                        .filter(Boolean)
+                        .join(', ')}`
+                    : ''}
+                </div>
+              </li>
+            ))}
+          </ul>
         )}
       </section>
 

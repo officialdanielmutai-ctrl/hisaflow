@@ -55,6 +55,103 @@ export interface ProductStockAnalytics {
   includeFinance: boolean;
   periods: Record<StockPeriodKey, StockPeriod>;
   outlook: ProductStockOutlook;
+  variants?: ProductStockVariant[];
+}
+
+export interface ProductStockPackLevel {
+  id: string;
+  name: string;
+  quantityPerUnit: number;
+  baseQuantity: number;
+  parentLevelId: string | null;
+  unitsPerParent: number | null;
+  canSell: boolean;
+  canBuy: boolean;
+  canCount: boolean;
+  barcode: string | null;
+  sellingPrice: number | null;
+}
+
+export interface ProductStockVariant {
+  id: string;
+  name: string;
+  unit: string;
+  quantity: number;
+  reorderThreshold: number;
+  leadTimeDays: number | null;
+  sellingPrice: number | null;
+  costPrice?: number | null;
+  packaging: ProductStockPackLevel[];
+}
+
+export interface StockLot {
+  id: string;
+  batchNumber: string;
+  expiryDate: string | null;
+  daysLeft: number | null;
+  quantity: string | number;
+  quantityReceived?: string | number | null;
+  unitCost?: string | number | null;
+  costPrice?: string | number | null;
+  status: string;
+  supplierName?: string | null;
+  receivedAt?: string;
+  note?: string | null;
+}
+
+export interface StockLotList {
+  item: { id: string; name: string; unit: string; trackingMode: string; quantity: string | number };
+  lots: StockLot[];
+}
+
+export interface StockMovementRow {
+  id: string;
+  type: string;
+  quantityBefore: string | number;
+  quantityChange: string | number;
+  quantityAfter: string | number;
+  reason?: string | null;
+  createdAt: string;
+  unitPrice?: string | number | null;
+  unitCost?: string | number | null;
+  netRevenue?: string | number | null;
+  costOfGoods?: string | number | null;
+  enteredQuantity?: string | number | null;
+  isEstimated?: boolean;
+  item?: { id: string; name: string; unit: string };
+  lotLinks?: Array<{
+    id: string;
+    quantity: string | number;
+    unitCost?: string | number | null;
+    lot?: { id: string; batchNumber: string; expiryDate: string | null };
+  }>;
+}
+
+export interface StockMovementList {
+  movements: StockMovementRow[];
+}
+
+export async function getStockLots(
+  token: string,
+  organizationId: string,
+  itemId: string,
+): Promise<StockLotList> {
+  return apiGet<StockLotList>(
+    `/stock/lots?itemId=${encodeURIComponent(itemId)}`,
+    token,
+    organizationId,
+  );
+}
+
+export async function getStockMovements(
+  token: string,
+  organizationId: string,
+  filters: { itemId?: string; productId?: string },
+): Promise<StockMovementList> {
+  const query = filters.productId
+    ? `productId=${encodeURIComponent(filters.productId)}`
+    : `itemId=${encodeURIComponent(filters.itemId ?? '')}`;
+  return apiGet<StockMovementList>(`/stock/movements?${query}`, token, organizationId);
 }
 
 export interface BrandStockAnalytics {

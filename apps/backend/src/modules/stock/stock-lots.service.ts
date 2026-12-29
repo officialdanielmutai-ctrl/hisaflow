@@ -151,4 +151,57 @@ export class StockLotsService {
       data: { status },
     });
   }
+
+  /** Lots for one variant in FEFO order, with days-to-expiry. */
+  async listLots(organizationId: string, itemId?: string) {
+    if (!itemId) throw new BadRequestException('itemId is required');
+    const item = await this.prisma.db.inventoryItem.findFirst({
+      where: { id: itemId, organizationId },
+      select: { id: true, name: true, unit: true, trackingMode: true, quantity: true },
+    });
+    if (!item) throw new NotFoundException('Inventory item not found');
+    const lots = await this.prisma.db.stockBatch.findMany({
+      where: { organizationId, inventoryItemId: itemId },
+      orderBy: [{ expiryDate: 'asc' }, { receivedAt: 'asc' }],
+    });
+    const now = Date.now();
+    return {
+      item,
+      lots: lots.map((lot) => ({
+        ...lot,
+        daysLeft: lot.expiryDate
+          ? Math.ceil((new Date(lot.expiryDate).getTime() - now) / 86400000)
+          : null,
+      })),
+    };
+  }
+
+  /** Recent movement ledger with the lots each movement touched. */
+  async listMovements(
+    organizationId: string,
+    filters: { itemId?: string; productId?: string },
+  ) {
+    if (!filters.itemId && !filters.productId) {
+      throw new BadRequestException('itemId or productId is required');
+    }
+    const where: Record<string, unknown> = { organizationId };
+    if (filters.itemId) where.itemId = filters.itemId;
+    if (filters.productId) {
+      where.item = { productId: filters.productId, organizationId };
+    }
+    const movements = await this.prisma.db.inventoryTransaction.findMany({
+      where: where as never,
+      orderBy: { createdAt: 'desc' },
+      take: 100,
+      include: {
+        item: { select: { id: true, name: true, unit: true } },
+        lotLinks: {
+          include: {
+            lot: { select: { id: true, batchNumber: true, expiryDate: true } },
+          },
+        },
+      },
+    });
+    return { movements };
+  }
 }

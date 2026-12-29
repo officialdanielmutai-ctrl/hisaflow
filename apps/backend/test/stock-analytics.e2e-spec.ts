@@ -151,6 +151,13 @@ describe('Stock analytics (e2e, golden dataset)', () => {
     expect(outlook.rank).toBe(1);
     expect(outlook.abcClass).toBe('A');
     expect(outlook.revenueSharePct).toBe(100);
+    expect(response.body.variants).toHaveLength(1);
+    expect(response.body.variants[0]).toMatchObject({
+      id: item.id,
+      quantity: 100,
+      sellingPrice: 120,
+      costPrice: 90,
+    });
 
     // Cross-check the on-hand quantity matches the seeded item.
     const row = await prisma.db.inventoryItem.findUniqueOrThrow({
@@ -183,6 +190,7 @@ describe('Stock analytics (e2e, golden dataset)', () => {
     expect('revenueSharePct' in outlook).toBe(false);
     expect('abcClass' in outlook).toBe(false);
     expect('rank' in outlook).toBe(false);
+    expect('costPrice' in response.body.variants[0]).toBe(false);
   });
 
   it('rolls up a brand and lists products in the overview', async () => {

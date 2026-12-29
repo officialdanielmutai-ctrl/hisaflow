@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Param, Patch, Post, UseGuards } from '@nestjs/common';
+import { Body, Controller, Get, Param, Patch, Post, Query, UseGuards } from '@nestjs/common';
 import { ClerkAuthGuard } from '../../core/guards/clerk-auth.guard';
 import { RolesGuard } from '../../core/guards/roles.guard';
 import { Roles, AppRole } from '../../core/decorators/roles.decorator';
@@ -37,6 +37,20 @@ export class StockController {
     @CurrentUser() user: { id?: string },
   ) {
     return this.stockAlerts.list(orgId, user?.id);
+  }
+
+  @Get('lots')
+  lots(@OrgContext() orgId: string, @Query('itemId') itemId?: string) {
+    return this.stockLots.listLots(orgId, itemId);
+  }
+
+  @Get('movements')
+  movements(
+    @OrgContext() orgId: string,
+    @Query('itemId') itemId?: string,
+    @Query('productId') productId?: string,
+  ) {
+    return this.stockLots.listMovements(orgId, { itemId, productId });
   }
 
   @Get('analytics/overview')

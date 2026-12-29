@@ -121,6 +121,26 @@ describe('Stock lots — FEFO and expiry (e2e, real Postgres)', () => {
     expect(links).toHaveLength(2);
     expect(links.map((link) => Number(link.quantity)).sort((a, b) => b - a)).toEqual([100, 50]);
 
+    const lotsApi = await request(app, `/stock/lots?itemId=${item.id}`, {
+      orgId: org.id,
+      userId: owner.id,
+    });
+    expect(lotsApi.status).toBe(200);
+    expect(lotsApi.body.lots).toHaveLength(2);
+    expect(lotsApi.body.lots[0].daysLeft).toBeGreaterThan(0);
+
+    const movementsApi = await request(
+      app,
+      `/stock/movements?itemId=${item.id}`,
+      { orgId: org.id, userId: owner.id },
+    );
+    expect(movementsApi.status).toBe(200);
+    const saleMovement = movementsApi.body.movements.find(
+      (movement: { id: string }) => movement.id === ledger.id,
+    );
+    expect(saleMovement.lotLinks).toHaveLength(2);
+    expect(saleMovement.item.name).toContain('Milk');
+
     const refreshed = await prisma.db.inventoryItem.findUniqueOrThrow({
       where: { id: item.id },
     });
