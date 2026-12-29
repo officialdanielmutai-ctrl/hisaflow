@@ -374,3 +374,8 @@
   - `StockAlertsService` near-expiry query now includes EXPIRED lots with stock, so expired stock still appears as an alert (lot can be written off).
   - e2e stock-lots 12/12: an expired ACTIVE lot becomes EXPIRED with quantity 6 intact after maintenance; invariants clean (`checked 1, violations []`); the lot still appears in NEAR_EXPIRY alerts. Backend typecheck ✅.
   - Remaining hardening: wire a scheduler/cron for maintenance + alert sync, nightly invariant alerts, load/soak tests, production dry-run, staged rollout via stock_lots flag, runbook.
+
+- **2026-12-29 — Layer 8 slice 3 (nightly scheduler + runbook)**:
+  - `StockMaintenanceService.nightly` `@Cron('0 0 * * *', { timeZone: 'Africa/Nairobi' })`: loops every organisation, skips those without `stock_lots`, then runs the EXPIRED-lot pass + invariant check and persists/auto-resolves stock alert rows via `StockAlertsService.syncAlerts`; per-org try/catch logs failures without stopping others. Uses the existing `@nestjs/schedule` (ScheduleModule registered via IspModule); e2e app does not start the scheduler.
+  - New `docs/stock/RUNBOOK.md`: what the flag gates and how to enable/rollback (org/global + rollout %), migration list + production caveat (do not `migrate deploy` on prod due incomplete history), safe rollout checklist, nightly/manual jobs, endpoint reference, incident playbook (LOT/LEDGER mismatch, negative lot, oversell, bypass writers, expired-selling) and known gaps.
+  - Backend typecheck ✅ · format:check ✅ · lint ✅.

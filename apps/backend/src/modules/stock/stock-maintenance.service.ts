@@ -1,6 +1,9 @@
 import { Injectable } from '@nestjs/common';
+import { Cron } from '@nestjs/schedule';
 import { PrismaService } from '../../infrastructure/prisma.service';
 import { StockInvariantsService } from './stock-invariants.service';
+import { StockAccessService } from './stock-access.service';
+import { StockAlertsService } from './stock-alerts.service';
 
 /**
  * Layer 8 maintenance job (callable from an external scheduler / cron):
@@ -14,6 +17,8 @@ export class StockMaintenanceService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly invariants: StockInvariantsService,
+    private readonly stockAccess: StockAccessService,
+    private readonly stockAlerts: StockAlertsService,
   ) {}
 
   async expireLots(organizationId: string): Promise<number> {
@@ -33,5 +38,29 @@ export class StockMaintenanceService {
     const expiredLots = await this.expireLots(organizationId);
     const invariants = await this.invariants.checkOrganization(organizationId);
     return { expiredLots, invariants };
+  }
+
+  /**
+   * Nightly at midnight Africa/Nairobi: for every organisation with the
+   * `stock_lots` flag enabled — mark expired lots, run the invariant check and
+   * persist/auto-resolve the stock alert rows.
+   */
+  @Cron('0 0 * * *', { timeZone: 'Africa/Nairobi' })
+  async nightly() {
+    const organizations = await this.prisma.db.organization.findMany({
+      select: { id: true },
+    });
+    for (const organization of organizations) {
+      try {
+        if (!(await this.stockAccess.isEnabled(organization.id))) continue;
+        await this.run(organization.id);
+        await this.stockAlerts.syncAlerts(organization.id);
+      } catch (error) {
+        console.error(
+          `Stock maintenance failed for organization ${organization.id}:`,
+          error,
+        );
+      }
+    }
   }
 }
