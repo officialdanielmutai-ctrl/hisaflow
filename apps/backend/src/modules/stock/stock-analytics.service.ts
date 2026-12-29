@@ -362,6 +362,7 @@ export class StockAnalyticsService {
       leadTimeDays,
       safetyStockDays: safetyDays,
       reorderPoint,
+      marginPct: rawPeriods['30d'].marginPct,
       daysOfCover,
       sellThrough,
       movementClass,

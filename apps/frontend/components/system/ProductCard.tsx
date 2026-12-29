@@ -8,6 +8,7 @@ import {
   Trash2,
 } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
+import Link from 'next/link';
 import { createPortal } from 'react-dom';
 import type { Product, InventoryItem } from '@/services/inventory.service';
 import { formatCurrency } from '@/lib/utils';
@@ -185,7 +186,15 @@ export default function ProductCard({
             {hasLowStock ? <AlertTriangle size={18} /> : <PackageOpen size={18} />}
           </div>
           <div>
-            <h3 className="font-semibold text-sm">{product.name}</h3>
+            <h3 className="font-semibold text-sm">
+              <Link
+                href={`/inventory/${product.id}`}
+                className="hover:underline"
+                onClick={(event) => event.stopPropagation()}
+              >
+                {product.name}
+              </Link>
+            </h3>
             {product.category && (
               <p className="text-[10px] text-[var(--color-text-secondary)]">{product.category}</p>
             )}
