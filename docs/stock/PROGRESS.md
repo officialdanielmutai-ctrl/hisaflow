@@ -357,3 +357,9 @@
   - Frontend types/getters: `getStockLots`, `getStockMovements`, `ProductStockVariant`, `StockLot`, `StockMovementRow`.
   - e2e: stock-lots still 11/11 (FEFO test now also asserts `/stock/lots` returns 2 lots with daysLeft and the sale movement has 2 lot links + item name), stock-analytics 4/4 (owner sees variant stock/price/cost 100/120/90; staff variant has no costPrice). Backend+frontend typecheck ✅, format/lint ✅, frontend 573/573, build 5/5.
   - Remaining Layer 6: inventory overview upgrade (7-day pace/trend/ABC/expiry filters), lazy charts, full keyboard/screen-reader/theme pass.
+
+- **2026-12-29 — Layer 6 slice 3 (inventory overview insights panel)**:
+  - New `StockInsightsPanel` rendered on `/inventory`: checks `GET /stock/availability` first and renders nothing when `stock_lots` is off or there are no products; otherwise loads `GET /stock/analytics/overview` and shows the top 8 products by 7-day sales with units sold, days of cover, ABC letter (finance roles) and movement-class chip. Filter chips: All / Low cover (daysOfCover < 7) / Dead stock (movementClass DEAD) / ABC A (finance only). Each row links to `/inventory/[productId]`. Fail-soft: errors hide the panel.
+  - Frontend helper `getStockAvailability` added.
+  - Frontend typecheck ✅ · format:check ✅ · lint ✅ · frontend 573/573 · build 5/5 ✅.
+  - Remaining Layer 6: lazy trend charts, fuller keyboard/screen-reader/theme pass; product overview expiry badge/filter still to wire.

@@ -218,6 +218,13 @@ export async function getStockOverview(
   return apiGet<StockOverview>('/stock/analytics/overview', token, organizationId);
 }
 
+export async function getStockAvailability(
+  token: string,
+  organizationId: string,
+): Promise<{ enabled: boolean }> {
+  return apiGet<{ enabled: boolean }>('/stock/availability', token, organizationId);
+}
+
 export const STOCK_PERIOD_KEYS: StockPeriodKey[] = ['today', '7d', '30d', '90d'];
 
 export const STOCK_PERIOD_LABELS: Record<StockPeriodKey, string> = {

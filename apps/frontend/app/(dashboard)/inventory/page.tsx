@@ -6,6 +6,7 @@ import { useAuth } from '@clerk/nextjs';
 import { useInventory } from '@/hooks/useInventory';
 import { useMyOrganization } from '@/hooks/useMyOrganization';
 import ProductCard from '@/components/system/ProductCard';
+import StockInsightsPanel from '@/components/inventory/StockInsightsPanel';
 import AddItemSheet from '@/components/mobile/AddItemSheet';
 import EditItemSheet from '@/components/mobile/EditItemSheet';
 import QuickTransactionSheet from '@/components/mobile/QuickTransactionSheet';
@@ -187,6 +188,8 @@ export default function InventoryPage() {
           </button>
         </div>
       </div>
+
+      <StockInsightsPanel />
 
       {loading && (
         <div className="flex flex-col gap-3">
