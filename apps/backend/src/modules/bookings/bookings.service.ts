@@ -1,13 +1,17 @@
-import { Injectable, NotFoundException, ConflictException, BadRequestException } from '@nestjs/common';
+import { Injectable, NotFoundException, ConflictException, BadRequestException, Optional } from '@nestjs/common';
 import { PrismaService } from '../../infrastructure/prisma.service';
 import { CreateBookingDto } from './dto/create-booking.dto';
 import { UpdateBookingDto } from './dto/update-booking.dto';
 import { AddConsumptionDto } from './dto/add-consumption.dto';
 import { BookingStatus, RoomStatus, TransactionType, Prisma } from '@prisma/client';
+import { StockMovementService } from '../stock/stock-movement.service';
 
 @Injectable()
 export class BookingsService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    @Optional() private readonly stockMovement?: StockMovementService,
+  ) {}
 
   async findAll(organizationId: string) {
     return this.prisma.db.booking.findMany({
@@ -151,33 +155,39 @@ export class BookingsService {
     });
     if (!item) throw new NotFoundException('Inventory item not found');
 
-    const qty = new Prisma.Decimal(dto.quantity);
-    if (item.quantity.lessThan(qty)) {
-      throw new ConflictException(`Not enough stock. Available: ${item.quantity}`);
+    const stockMovement = this.stockMovement;
+    if (!stockMovement) {
+      throw new Error('StockMovementService is not available');
     }
 
-    // Reuse InventoryTransaction ledger logic
+    // The movement service locks the variant row, writes the ledger and is the
+    // single writer of inventory quantity; the guarded decrement replaces the
+    // stale pre-check.
     return this.prisma.db.$transaction(async (tx) => {
-      const updatedItem = await tx.inventoryItem.update({
-        where: { id: item.id },
-        data: {
-          quantity: { decrement: qty },
-        },
-      });
-
-      const transaction = await tx.inventoryTransaction.create({
-        data: {
-          organizationId,
-          itemId: item.id,
-          bookingId: booking.id,
-          type: TransactionType.SALE,
-          quantityBefore: item.quantity,
-          quantityChange: qty,
-          quantityAfter: updatedItem.quantity,
-          actorId,
-          reason: 'Guest House Consumption',
-        },
-      });
+      let transaction;
+      try {
+        const movement = await stockMovement.move(
+          {
+            organizationId,
+            itemId: item.id,
+            type: TransactionType.SALE,
+            direction: 'out',
+            quantity: dto.quantity,
+            actorId: actorId ?? null,
+            reason: 'Guest House Consumption',
+            source: 'manual',
+            isEstimated: false,
+            extra: { bookingId: booking.id },
+          },
+          tx,
+        );
+        transaction = movement.transaction;
+      } catch (error) {
+        if (error instanceof BadRequestException) {
+          throw new ConflictException(`Not enough stock. Available: ${item.quantity}`);
+        }
+        throw error;
+      }
 
       // If draft invoice exists, we should invalidate it or update it?
       // The implementation plan (Gap 2) says: 

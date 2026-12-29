@@ -2,6 +2,7 @@ import { BadRequestException, ConflictException, NotFoundException } from '@nest
 import { BookingStatus, Prisma } from '@prisma/client';
 import { PrismaService } from '../../infrastructure/prisma.service';
 import { BookingsService } from './bookings.service';
+import { StockMovementService } from '../stock/stock-movement.service';
 import { expectEveryCallScopedToOrg } from '../../test-utils/tenant-isolation';
 
 const ORG = 'org_a';
@@ -47,10 +48,13 @@ function build(opts: { existing?: any; room?: any; item?: any } = {}) {
   };
   const inventoryTransaction = { create: jest.fn(async ({ data }: any) => ({ id: 'tx_1', ...data })) };
   const invoice = { findUnique: jest.fn(async () => null) };
-  const tx = { booking, room, inventoryItem, inventoryTransaction };
+  const lockQuantity = Number(opts.item?.quantity ?? 10);
+  const $queryRaw = jest.fn(async () => [{ quantity: String(lockQuantity) }]);
+  const tx = { booking, room, inventoryItem, inventoryTransaction, $queryRaw };
   const $transaction = jest.fn(async (cb: any) => cb(tx));
-  const db: any = { booking, room, guest, inventoryItem, inventoryTransaction, invoice, $transaction };
-  const service = new BookingsService({ db } as unknown as PrismaService);
+  const db: any = { booking, room, guest, inventoryItem, inventoryTransaction, invoice, $queryRaw, $transaction };
+  const prisma = { db } as unknown as PrismaService;
+  const service = new BookingsService(prisma, new StockMovementService(prisma));
   return { service, booking, room, inventoryItem, inventoryTransaction, $transaction };
 }
 
@@ -228,7 +232,7 @@ describe('BookingsService — consumption', () => {
     expect($transaction).toHaveBeenCalledTimes(1);
     expect(inventoryItem.update).toHaveBeenCalledWith({
       where: { id: 'item1' },
-      data: { quantity: { decrement: expect.any(Prisma.Decimal) } },
+      data: { quantity: 7 },
     });
     expect(inventoryTransaction.create.mock.calls[0][0].data).toMatchObject({
       organizationId: ORG,

@@ -1,12 +1,21 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, Optional } from '@nestjs/common';
 import { PrismaService } from '../../infrastructure/prisma.service';
 import { CreateStockBatchDto } from './dto/create-stock-batch.dto';
+import { TransactionType } from '@prisma/client';
+import { StockMovementService } from '../stock/stock-movement.service';
 
 @Injectable()
 export class StockBatchesService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    @Optional() private readonly stockMovement?: StockMovementService,
+  ) {}
 
   async create(dto: CreateStockBatchDto, orgId: string) {
+    const stockMovement = this.stockMovement;
+    if (!stockMovement) {
+      throw new Error('StockMovementService is not available');
+    }
     return this.prisma.db.$transaction(async (tx) => {
       const batch = await tx.stockBatch.create({
         data: {
@@ -17,12 +26,20 @@ export class StockBatchesService {
       });
 
       await tx.inventoryItem.findFirstOrThrow({ where: { id: dto.inventoryItemId, organizationId: orgId } });
-      await tx.inventoryItem.update({
-        where: { id: dto.inventoryItemId },
-        data: {
-          quantity: { increment: dto.quantity },
+      await stockMovement.move(
+        {
+          organizationId: orgId,
+          itemId: dto.inventoryItemId,
+          type: TransactionType.PURCHASE,
+          direction: 'in',
+          quantity: dto.quantity,
+          reason: `Batch ${dto.batchNumber} received`,
+          source: 'manual',
+          isEstimated: false,
+          enteredQuantity: dto.quantity,
         },
-      });
+        tx,
+      );
 
       return batch;
     });

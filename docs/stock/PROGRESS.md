@@ -11,7 +11,7 @@
 | Layer | Name | Status | Notes |
 |---|---|---|---|
 | 0 | Audit and decisions | ✅ Done | `DECISIONS.md` (write-path inventory, answers to the 6 decisions), `FOUND_ISSUES.md`, baseline recorded |
-| 1 | Safe movements | ⏳ In progress (core wired) | `StockMovementService` + `stock-movement.module`; migration `20261229000000_stock_movement_safe` (snapshot cols, `client_request_id` unique/org); `transactions.create` (standard + composite) and `inventory.updateVariant` / restock now go through the service; `clientRequestId` idempotency; 8 new unit tests. Remaining writers: stock-batches.create, table-orders, bookings, equipment, inventory creation paths; concurrency e2e |
+| 1 | Safe movements | ⏳ In progress (core + call sites wired) | `StockMovementService`; migration `20261229000000_stock_movement_safe`; wired: `transactions.create` (standard + composite), `inventory.updateVariant` / restock, `table-orders.closeOrder`, `bookings.addConsumption`, `equipment.issue`, `stock-batches.create`; `clientRequestId` idempotency; 8 new unit tests. Remaining: inventory creation paths (initial quantity at product/variant create), unused `InventoryRepository`, e2e concurrency test |
 | 2 | Lots | ☐ Pending | extend StockBatch, transaction-lot link, trackingMode, FEFO for all verticals, expiry statuses, invariant checker, backfill + dry run, chemist path on shared allocator |
 | 3 | Pack levels | ☐ Pending | PackagingUnit hierarchy, conversion helpers, sell/receive/count in any level, per-level barcode, mixed-unit display, migrate legacy packaging |
 | 4 | Products + receiving UX | ☐ Pending | new receive-stock flow, add variant/batch, Product.brand, matching improvements, assistant tools updated (merge tool deferred F2) |
@@ -60,3 +60,30 @@
   - Not yet done in Layer 1: stock-batches.create, table-orders, bookings,
     equipment, inventory creation paths, e2e concurrency test (50 parallel
     sales). Full gates to run once the slice is complete.
+
+- **2026-12-29 — Layer 1 (slice 2)**: remaining call sites moved onto
+  `StockMovementService`:
+  - `TableOrdersService.closeOrder` — each aggregated ingredient deduction is
+    `direction:'out'`, passes `insufficientStockMessage` (`Insufficient stock
+    for <name>`), inside the existing interactive transaction. Module imports
+    `StockMovementModule`.
+  - `BookingsService.addConsumption` — `direction:'out'` with `extra.bookingId`;
+    the stale pre-check was removed and a movement guard rejection is mapped to
+    the existing `ConflictException('Not enough stock…')`; `BookingsModule`
+    imports `StockMovementModule`.
+  - `EquipmentService.issue` — `direction:'out'` with `extra.subscriberId`,
+    `extra.workOrderId`; early check kept for the no-transaction fast fail;
+    `IspModule` imports `StockMovementModule`.
+  - `StockBatchesService.create` — batch create keeps `inventoryItem.findFirstOrThrow`
+    org check, then `direction:'in'` PURCHASE movement (was a raw increment with
+    no ledger row; now writes one). `StockBatchesModule` imports
+    `StockMovementModule`.
+  - Spec harnesses updated (injected movement service, added lock/`$queryRaw` and
+    transaction mocks; two quantity-shape assertions updated from decrement/
+    increment to the new absolute guarded update): table-orders **12/12**,
+    bookings **16/16**, equipment **8/8**, stock-batches **7/7**.
+  - Still remaining in Layer 1: opening quantities written by inventory
+    **creation** paths (`inventory.service.ts` `create()` variants,
+    `addVariant`, also the new variant inside product reconciliation) and the
+    unused `inventory.repository.ts` helpers; then the concurrency e2e + full
+    gates.

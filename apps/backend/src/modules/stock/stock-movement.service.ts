@@ -33,6 +33,8 @@ export interface StockMovementInput {
   isEstimated?: boolean;
   /** Other inventory-item fields to set in the same guarded update (metadata, status…). */
   itemUpdates?: Record<string, unknown>;
+  /** Optional context-rich message used when the out guard trips. */
+  insufficientStockMessage?: string;
   /** Extra ledger columns (tax snapshot, booking, subscriber, workOrder …). */
   extra?: Record<string, unknown>;
 }
@@ -134,7 +136,9 @@ export class StockMovementService {
       after = round3(before + quantity);
     } else if (input.direction === 'out') {
       if (quantity > before) {
-        throw new BadRequestException('Insufficient stock');
+        throw new BadRequestException(
+          input.insufficientStockMessage ?? 'Insufficient stock',
+        );
       }
       after = round3(before - quantity);
     } else {

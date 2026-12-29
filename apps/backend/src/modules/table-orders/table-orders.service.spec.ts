@@ -2,6 +2,7 @@ import { BadRequestException } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '../../infrastructure/prisma.service';
 import { TableOrdersService } from './table-orders.service';
+import { StockMovementService } from '../stock/stock-movement.service';
 import { expectEveryCallScopedToOrg } from '../../test-utils/tenant-isolation';
 
 const ORG = 'org_a';
@@ -32,16 +33,32 @@ function build(opts: { order?: any } = {}) {
   const inventoryTransaction = {
     create: jest.fn(async ({ data }: any) => ({ id: 'tx_1', ...data })),
   };
-  const tx = { tableOrder, inventoryItem, inventoryTransaction };
+  const quantityById = new Map<string, number>();
+  for (const tableItem of opts.order?.items ?? []) {
+    quantityById.set(tableItem.item.id, Number(tableItem.item.quantity));
+    for (const recipeLine of tableItem.item.recipeLines ?? []) {
+      quantityById.set(recipeLine.ingredient.id, Number(recipeLine.ingredient.quantity));
+    }
+  }
+  const $queryRaw = jest.fn(async (_strings: unknown, ...values: unknown[]) => [
+    { quantity: String(quantityById.get(String(values[0])) ?? 10) },
+  ]);
+  const tx = { tableOrder, inventoryItem, inventoryTransaction, $queryRaw };
   const $transaction = jest.fn(async (cb: any) => cb(tx));
   const db: any = {
     tableOrder,
     tableOrderItem,
     inventoryItem,
     inventoryTransaction,
+    $queryRaw,
     $transaction,
   };
-  const service = new TableOrdersService({ db } as unknown as PrismaService);
+  const prisma = { db } as unknown as PrismaService;
+  const service = new TableOrdersService(
+    prisma,
+    undefined,
+    new StockMovementService(prisma),
+  );
   return {
     service,
     tableOrder,

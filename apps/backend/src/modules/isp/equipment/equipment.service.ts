@@ -1,14 +1,16 @@
-import { Injectable, NotFoundException, BadRequestException } from '@nestjs/common';
+import { Injectable, NotFoundException, BadRequestException, Optional } from '@nestjs/common';
 import { PrismaService } from '../../../infrastructure/prisma.service';
 import { Prisma, TransactionType, InvoiceStatus } from '@prisma/client';
 import { InvoiceTaxService } from '../../tax/invoice-tax.service';
 import { IssueEquipmentDto } from './dto/issue-equipment.dto';
+import { StockMovementService } from '../../stock/stock-movement.service';
 
 @Injectable()
 export class EquipmentService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly invoiceTax: InvoiceTaxService,
+    @Optional() private readonly stockMovement?: StockMovementService,
   ) {}
 
   async issue(organizationId: string, dto: IssueEquipmentDto) {
@@ -33,32 +35,33 @@ export class EquipmentService {
     if (currentQty < dto.quantity) {
       throw new BadRequestException(`Insufficient stock. Available: ${currentQty}, Requested: ${dto.quantity}`);
     }
-
     const qtyDecimal = new Prisma.Decimal(dto.quantity);
-    const newQty = currentQty - dto.quantity;
+    const stockMovement = this.stockMovement;
+    if (!stockMovement) {
+      throw new Error('StockMovementService is not available');
+    }
 
     return this.prisma.db.$transaction(async (tx) => {
-      // 1. Deduct stock
-      await tx.inventoryItem.update({
-        where: { id: item.id },
-        data: { quantity: new Prisma.Decimal(newQty) },
-      });
-
-      // 2. Record inventory transaction
-      const transaction = await tx.inventoryTransaction.create({
-        data: {
+      // 1+2. Deduct stock and record the ledger through the single stock writer.
+      const movement = await stockMovement.move(
+        {
           organizationId,
           itemId: item.id,
           type: TransactionType.SALE,
-          quantityBefore: item.quantity,
-          quantityChange: new Prisma.Decimal(-dto.quantity),
-          quantityAfter: new Prisma.Decimal(newQty),
+          direction: 'out',
+          quantity: dto.quantity,
           reason: dto.notes || `Equipment issued to subscriber ${subscriber.name}`,
-          subscriberId: subscriber.id,
-          workOrderId: dto.workOrderId || null,
+          source: 'manual',
+          isEstimated: false,
+          extra: {
+            subscriberId: subscriber.id,
+            workOrderId: dto.workOrderId || null,
+          },
+          insufficientStockMessage: `Insufficient stock. Available: ${currentQty}, Requested: ${dto.quantity}`,
         },
-        include: { item: true, workOrder: true },
-      });
+        tx,
+      );
+      const transaction = movement.transaction;
 
       // 3. Optionally charge to a draft invoice
       if (dto.chargeToInvoice) {

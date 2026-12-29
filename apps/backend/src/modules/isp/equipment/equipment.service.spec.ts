@@ -3,6 +3,7 @@ import { Prisma } from '@prisma/client';
 import { PrismaService } from '../../../infrastructure/prisma.service';
 import { InvoiceTaxService } from '../../tax/invoice-tax.service';
 import { EquipmentService } from './equipment.service';
+import { StockMovementService } from '../../stock/stock-movement.service';
 
 const ORG = 'org_a';
 const OTHER_ORG = 'org_b';
@@ -45,20 +46,24 @@ function build(opts: { quantity?: string; subscriberFound?: boolean; itemFound?:
       create: jest.fn(async ({ data }: any) => ({ id: 'tx_1', ...data })),
     },
     invoice: { findFirst: jest.fn(async () => null) },
+    $queryRaw: jest.fn(async () => [{ quantity: opts.quantity ?? '10' }]),
   };
   const db: any = {
     subscriber,
     workOrder,
     inventoryItem,
+    $queryRaw: tx.$queryRaw,
     $transaction: jest.fn(async (fn: any) => fn(tx)),
   };
   const invoiceTax = {
     createInvoice: jest.fn(async (_tx: any, args: any) => ({ id: 'inv_1', ...args.data })),
     createLineItem: jest.fn(async (_tx: any, args: any) => ({ id: 'li_1', ...args })),
   };
+  const prisma = { db } as unknown as PrismaService;
   const service = new EquipmentService(
-    { db } as unknown as PrismaService,
+    prisma,
     invoiceTax as unknown as InvoiceTaxService,
+    new StockMovementService(prisma),
   );
   return { service, subscriber, workOrder, inventoryItem, tx, invoiceTax, db };
 }

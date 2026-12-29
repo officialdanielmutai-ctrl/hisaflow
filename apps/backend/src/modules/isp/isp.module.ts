@@ -22,11 +22,13 @@ import { BillingSuspendJob } from './routers/billing-suspend.job';
 import { ReconciliationJob } from './routers/reconciliation.job';
 import { PrismaService } from '../../infrastructure/prisma.service';
 import { TaxModule } from '../tax/tax.module';
+import { StockMovementModule } from '../stock/stock-movement.module';
 
 @Module({
   imports: [
     ScheduleModule.forRoot(),
     TaxModule,
+    StockMovementModule,
   ],
   controllers: [
     IspController,

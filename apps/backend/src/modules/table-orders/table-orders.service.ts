@@ -3,12 +3,14 @@ import { PrismaService } from '../../infrastructure/prisma.service';
 import { TransactionType } from '@prisma/client';
 import { CreateTableOrderDto, AddOrderItemDto } from './dto/create-table-order.dto';
 import { TaxResolutionService } from '../tax/tax-resolution.service';
+import { StockMovementService } from '../stock/stock-movement.service';
 
 @Injectable()
 export class TableOrdersService {
   constructor(
     private readonly prisma: PrismaService,
     @Optional() private readonly taxResolution?: TaxResolutionService,
+    @Optional() private readonly stockMovement?: StockMovementService,
   ) {}
 
   async create(dto: CreateTableOrderDto, orgId: string) {
@@ -145,32 +147,27 @@ export class TableOrdersService {
         }
       }
 
+      const stockMovement = this.stockMovement;
+      if (!stockMovement) {
+        throw new Error('StockMovementService is not available');
+      }
+
       for (const [itemId, deduction] of deductions) {
-        const after = deduction.before - deduction.quantity;
-        if (after < 0) {
-          throw new BadRequestException(
-            `Insufficient stock for ${deduction.name}`,
-          );
-        }
-
-        await tx.inventoryItem.update({
-          where: { id: itemId },
-          data: { quantity: after },
-        });
-
-        await tx.inventoryTransaction.create({
-          data: {
+        await stockMovement.move(
+          {
             organizationId: orgId,
             itemId,
             type: TransactionType.SALE,
-            quantityBefore: deduction.before,
-            quantityChange: -deduction.quantity,
-            quantityAfter: after,
+            direction: 'out',
+            quantity: deduction.quantity,
             reason: `Table order ${order.tableLabel} closed`,
             actorId: actorId ?? null,
             source: 'manual',
+            isEstimated: false,
+            insufficientStockMessage: `Insufficient stock for ${deduction.name}`,
           },
-        });
+          tx,
+        );
       }
 
       if (this.taxResolution && tx.tableOrderItem?.update) {

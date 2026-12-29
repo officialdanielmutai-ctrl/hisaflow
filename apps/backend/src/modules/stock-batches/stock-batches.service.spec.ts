@@ -1,6 +1,7 @@
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '../../infrastructure/prisma.service';
 import { StockBatchesService } from './stock-batches.service';
+import { StockMovementService } from '../stock/stock-movement.service';
 import { expectEveryCallScopedToOrg } from '../../test-utils/tenant-isolation';
 
 const ORG = 'org_a';
@@ -33,10 +34,16 @@ function build(opts: { batches?: any[] } = {}) {
     }),
     update: jest.fn(async ({ where, data }: any) => ({ id: where.id, ...data })),
   };
-  const tx = { stockBatch, inventoryItem };
+  const inventoryTransaction = {
+    create: jest.fn(async ({ data }: any) => ({ id: 'tx_1', ...data })),
+    findFirst: jest.fn(async () => null),
+  };
+  const $queryRaw = jest.fn(async () => [{ quantity: '0' }]);
+  const tx = { stockBatch, inventoryItem, inventoryTransaction, $queryRaw };
   const $transaction = jest.fn(async (cb: any) => cb(tx));
-  const db: any = { stockBatch, inventoryItem, $transaction };
-  const service = new StockBatchesService({ db } as unknown as PrismaService);
+  const db: any = { stockBatch, inventoryItem, inventoryTransaction, $queryRaw, $transaction };
+  const prisma = { db } as unknown as PrismaService;
+  const service = new StockBatchesService(prisma, new StockMovementService(prisma));
   return { service, stockBatch, inventoryItem, $transaction };
 }
 
@@ -57,7 +64,7 @@ describe('StockBatchesService', () => {
     });
     expect(inventoryItem.update).toHaveBeenCalledWith({
       where: { id: 'item_1' },
-      data: { quantity: { increment: 12 } },
+      data: { quantity: 12 },
     });
   });
 
