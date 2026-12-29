@@ -175,6 +175,7 @@ model Product {
   id                     String               @id @default(cuid())
   organizationId         String               @map("organization_id")
   name                   String
+  brand                  String?
   category               String?
   description            String?
   taxCategoryId          String?              @map("tax_category_id")

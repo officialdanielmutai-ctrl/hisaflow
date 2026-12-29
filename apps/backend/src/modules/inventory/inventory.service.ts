@@ -539,6 +539,7 @@ export class InventoryService {
       data: {
         organizationId,
         name: dto.name,
+        brand: dto.brand,
         category: dto.category,
         description: dto.description,
         variants: {

@@ -7,6 +7,13 @@ export interface PackagingUnit {
   barcode?: string | null;
   costPrice?: number | null;
   sellingPrice?: number | null;
+  parentLevelId?: string | null;
+  unitsPerParent?: number | null;
+  canSell?: boolean;
+  canBuy?: boolean;
+  canCount?: boolean;
+  /** Computed absolute base quantity from the pack-level chain. */
+  baseQuantity?: number;
 }
 
 export interface InventoryItem {
@@ -22,6 +29,10 @@ export interface InventoryItem {
   barcode?: string | null;
   expiryDate?: string | null;
   batchNumber?: string | null;
+  trackingMode?: 'NONE' | 'LOT' | 'LOT_EXPIRY';
+  baseUnit?: string | null;
+  allowSellExpired?: boolean;
+  leadTimeDays?: number | null;
   taxCategoryId?: string | null;
   itemClassificationCode?: string | null;
   status: 'HEALTHY' | 'LOW' | 'OUT_OF_STOCK';
@@ -32,9 +43,42 @@ export interface InventoryItem {
 export interface Product {
   id: string;
   name: string;
+  brand?: string | null;
   category: string | null;
   description: string | null;
   variants: InventoryItem[];
+}
+
+export interface ReceiveStockPayload {
+  itemId: string;
+  quantity: number;
+  packLevelId?: string;
+  batchNumber?: string;
+  expiryDate?: string;
+  unitCost?: number;
+  supplierName?: string;
+  note?: string;
+  clientRequestId?: string;
+}
+
+export interface ReceiveStockResult {
+  success: boolean;
+  newQuantity: number;
+  transactionId: string;
+}
+
+/**
+ * Layer 2 receiving: records a PURCHASE through the single stock writer and,
+ * for lot-tracked variants, creates the ACTIVE lot + lot link atomically.
+ * `quantity` is entered in base units unless `packLevelId` is given (then it
+ * is a count of that pack level and is converted server-side).
+ */
+export async function receiveStock(
+  token: string,
+  organizationId: string,
+  payload: ReceiveStockPayload,
+): Promise<ReceiveStockResult> {
+  return apiPost<ReceiveStockResult>('/stock/receive', token, organizationId, payload);
 }
 
 export async function getInventoryItems(

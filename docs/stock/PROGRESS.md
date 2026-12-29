@@ -14,7 +14,7 @@
 | 1 | Safe movements | ✅ Done | `StockMovementService` (row lock `FOR UPDATE`, guarded out, set delta, idempotent replay, `itemUpdates`), migration `20261229000000_stock_movement_safe` with snapshot columns + `client_request_id` unique/org. Every production quantity writer routes through it: `transactions.create` (standard + composite), `inventory.updateVariant` / restock / creation paths (`create` variants, `addVariant`), `table-orders.closeOrder`, `bookings.addConsumption`, `equipment.issue`, `stock-batches.create`. New `stock-movement.service.spec` 8 tests; `stock-movement.e2e-spec` 4 tests (50 parallel sales → exactly 10, replay, snapshots immutable, guard) |
 | 2 | Lots | ✅ Done | migration `20261229010000_add_stock_lots`: `StockTrackingMode`/`StockBatchStatus`, InventoryItem `trackingMode`/`baseUnit`/`allowSellExpired`/`leadTimeDays`, StockBatch expiry nullable + `quantityReceived`/`unitCost`/`supplierName`/`receiptTransactionId`/`status`/`note`, new `InventoryTransactionLot`. FEFO allocator for tracked `out` (expiry first, no-expiry last, then oldest; skips QUARANTINED/RECALLED/expired unless `allowSellExpired`; guarded decrement + link + weighted cost + DEPLETED). Tracked `in` creates a lot. `POST /stock/receive` receiving service (idempotent, tracked creates lot, untracked no lot), `GET /stock/invariants` (owner/manager), `GET /stock/backfill/preview` + `POST /stock/backfill` (owner): CHEMIST opening-lot backfill with dry run (keeps old batches, one UNTRACKED-OPENING lot for the difference, normalises quantityReceived, enables LOT_EXPIRY). Legacy chemist batch path skipped for tracked variants. 15 unit + 6 e2e tests |
 | 3 | Pack levels | ✅ Done | migration `20261229020000_add_pack_levels`: PackagingUnit `parentLevelId` (self relation), `unitsPerParent`, `canSell/canBuy/canCount`; legacy rows stay base levels (quantityPerUnit absolute). Pure helpers `computePackLevelBaseQuantities` (validates cycles / positive integer factors / missing parent) + `formatMixedQuantity`. `PackLevelsService` + `GET /stock/pack-levels/:variantId`, `POST /stock/pack-levels` (owner/manager; one base level per variant, duplicate names rejected), `GET /stock/pack-levels/barcode/:code`. `StockLotsService.receive` and `TransactionsService.create` accept `packLevelId`, convert entered count → base units, honour canBuy/canSell, store `enteredQuantity` + `enteredPackLevelId`; pack `sellingPrice` used per base unit when no tier price. 5 unit + e2e capsule→can→box scenario |
-| 4 | Products + receiving UX | ☐ Pending | new receive-stock flow, add variant/batch, Product.brand, matching improvements, assistant tools updated (merge tool deferred F2) |
+| 4 | Products + receiving UX | ◐ In progress | `Product.brand` (migration `20261229030000_add_product_brand`, CreateProductDto, product create); ReceiveStockSheet now lot-aware: calls `POST /stock/receive`, pack level uses `packLevelId` (baseQuantity fallback quantityPerUnit), tracked variants collect lot / expiry (required for LOT_EXPIRY) / unit cost / supplier; frontend types extended (trackingMode, baseUnit, pack hierarchy fields, brand) + receiveStock helper. Remaining: add-variant/add-batch shortcuts, refreshed matching offers, brand edit UI, assistant tools on the new flows, merge tool (deferred F2) |
 | 5 | Analytics engine | ☐ Pending | velocity, days of cover, reorder point, sell-through, revenue share, ABC, movement class, projected waste, period comparison, permission-aware, estimated backfill |
 | 6 | Pages | ☐ Pending | inventory overview upgrade, `/inventory/[productId]`, brand page, lots/pack levels screens, empty states, theme + a11y |
 | 7 | Alerts and actions | ☐ Pending | near-expiry, low cover, dead stock, projected waste via alerts/push; write-off/quarantine/return; assistant questions |
@@ -206,3 +206,23 @@
     570/570 · admin 12/12 · backend unit **1098/1099** (only pre-existing
     `gateway-config.spec.ts:87`) · backend e2e **75/75** (7 suites) ·
     `pnpm build` 5/5 ✅.
+
+- **2026-12-29 — Layer 4 slice 1 (brand + lot-aware receiving sheet)**:
+  - Additive migration `20261229030000_add_product_brand` (`products.brand`
+    nullable); `CreateProductDto.brand`; product create writes it; frontend
+    Product type gains `brand?`.
+  - `ReceiveStockSheet` (mobile inventory receive flow) no longer logs a raw
+    PURCHASE via `/transactions` (which multiplied pack quantity by hand and
+    would reject tracked variants): it calls the new `POST /stock/receive` via
+    `receiveStock()`. Pack selection now sends `packLevelId` (server converts);
+    the preview uses `baseQuantity ?? quantityPerUnit`. For tracked variants
+    (trackingMode ≠ NONE) the sheet asks for lot / batch number, expiry date
+    (required for LOT_EXPIRY), unit cost per base unit and supplier, sending
+    them as `receivedLot` through the API. Untracked variants keep the same
+    simple quantity flow.
+  - Frontend `InventoryItem` / `PackagingUnit` types extended with trackingMode,
+    baseUnit, allowSellExpired, leadTimeDays and pack hierarchy flags +
+    baseQuantity.
+  - Typecheck backend + frontend pass; migration applied to local `hf-pg-test`.
+  - Remaining Layer 4: add-variant/add-batch shortcuts, matching offers,
+    brand edit UI, assistant tools, merge deferred.

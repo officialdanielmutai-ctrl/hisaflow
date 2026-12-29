@@ -3,8 +3,7 @@
 import { useState, type FormEvent } from 'react';
 import { useAuth } from '@clerk/nextjs';
 import { useMyOrganization } from '@/hooks/useMyOrganization';
-import { logTransaction } from '@/services/transactions.service';
-import type { InventoryItem } from '@/services/inventory.service';
+import { receiveStock, type InventoryItem } from '@/services/inventory.service';
 import { PackagePlus, X } from 'lucide-react';
 
 interface ReceiveStockSheetProps {
@@ -23,10 +22,24 @@ export default function ReceiveStockSheet({
   const [quantity, setQuantity] = useState(1);
   const [selectedPackIndex, setSelectedPackIndex] = useState(0);
   const [note, setNote] = useState('');
+  const [lotNumber, setLotNumber] = useState('');
+  const [expiryDate, setExpiryDate] = useState('');
+  const [unitCost, setUnitCost] = useState('');
+  const [supplier, setSupplier] = useState('');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const { getToken } = useAuth();
   const { membership } = useMyOrganization();
+  const isTracked = !!item && (item.trackingMode ?? 'NONE') !== 'NONE';
+  const requiresExpiry = item?.trackingMode === 'LOT_EXPIRY';
+  const selectedPackBase =
+    selectedPackIndex > 0
+      ? Number(
+          item?.packaging?.[selectedPackIndex - 1]?.baseQuantity ??
+            item?.packaging?.[selectedPackIndex - 1]?.quantityPerUnit ??
+            1,
+        )
+      : 1;
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
@@ -36,26 +49,29 @@ export default function ReceiveStockSheet({
     try {
       const token = await getToken();
       if (!token) throw new Error('Not authenticated');
-      let multiplier = 1;
-      if (item.packaging && selectedPackIndex > 0) {
-        const pack = item.packaging[selectedPackIndex - 1];
-        if (pack) multiplier = pack.quantityPerUnit;
-      }
-      const absoluteQuantity = quantity * multiplier;
-
-      await logTransaction(
-        {
-          itemId: item.id,
-          type: 'PURCHASE',
-          quantity: absoluteQuantity,
-          note: note.trim() || `Stock received for ${item.name}`,
-        },
-        token,
-        membership.organization.id,
-      );
+      const pack =
+        selectedPackIndex > 0 ? item.packaging?.[selectedPackIndex - 1] : undefined;
+      await receiveStock(token, membership.organization.id, {
+        itemId: item.id,
+        quantity,
+        ...(pack ? { packLevelId: pack.id } : {}),
+        ...(isTracked
+          ? {
+              batchNumber: lotNumber.trim() || undefined,
+              expiryDate: expiryDate || undefined,
+              unitCost: unitCost.trim() !== '' ? Number(unitCost) : undefined,
+              supplierName: supplier.trim() || undefined,
+            }
+          : {}),
+        note: note.trim() || `Stock received for ${item.name}`,
+      });
       setQuantity(1);
       setSelectedPackIndex(0);
       setNote('');
+      setLotNumber('');
+      setExpiryDate('');
+      setUnitCost('');
+      setSupplier('');
       onSuccess();
       onOpenChange(false);
     } catch (err) {
@@ -69,6 +85,10 @@ export default function ReceiveStockSheet({
     setQuantity(1);
     setSelectedPackIndex(0);
     setNote('');
+    setLotNumber('');
+    setExpiryDate('');
+    setUnitCost('');
+    setSupplier('');
     setError(null);
     onOpenChange(false);
   };
@@ -166,10 +186,71 @@ export default function ReceiveStockSheet({
               </div>
               {item && (
                 <p className="mt-1.5 text-xs text-[var(--color-text-secondary)]">
-                  New total will be: <strong>{item.quantity + (quantity * (selectedPackIndex > 0 ? (item.packaging?.[selectedPackIndex - 1]?.quantityPerUnit || 1) : 1))} {item.unit}</strong>
+                  New total will be: <strong>{item.quantity + quantity * selectedPackBase} {item.unit}</strong>
                 </p>
               )}
             </div>
+
+            {isTracked && (
+              <div className="grid grid-cols-2 gap-3 rounded-xl border border-[var(--color-border)] bg-[var(--color-bg-base)] p-3">
+                <div className="col-span-2">
+                  <label htmlFor="receive-lot" className="mb-1 block text-sm font-semibold">
+                    Lot / batch number
+                  </label>
+                  <input
+                    id="receive-lot"
+                    type="text"
+                    placeholder="e.g. BATCH-2026-01"
+                    className="w-full rounded-xl border border-[var(--color-border)] bg-[var(--color-bg-surface)] px-3 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-[var(--color-accent)]"
+                    value={lotNumber}
+                    onChange={(e) => setLotNumber(e.target.value)}
+                  />
+                </div>
+                <div>
+                  <label htmlFor="receive-expiry" className="mb-1 block text-sm font-semibold">
+                    Expiry date{requiresExpiry ? ' *' : ''}
+                  </label>
+                  <input
+                    id="receive-expiry"
+                    type="date"
+                    required={requiresExpiry}
+                    className="w-full rounded-xl border border-[var(--color-border)] bg-[var(--color-bg-surface)] px-3 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-[var(--color-accent)]"
+                    value={expiryDate}
+                    onChange={(e) => setExpiryDate(e.target.value)}
+                  />
+                </div>
+                <div>
+                  <label htmlFor="receive-cost" className="mb-1 block text-sm font-semibold">
+                    Unit cost per {item?.unit ?? 'unit'}
+                  </label>
+                  <input
+                    id="receive-cost"
+                    type="number"
+                    min={0}
+                    step="0.01"
+                    placeholder={item?.costPrice != null ? String(item.costPrice) : '0.00'}
+                    className="w-full rounded-xl border border-[var(--color-border)] bg-[var(--color-bg-surface)] px-3 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-[var(--color-accent)]"
+                    value={unitCost}
+                    onChange={(e) => setUnitCost(e.target.value)}
+                  />
+                </div>
+                <div className="col-span-2">
+                  <label htmlFor="receive-supplier" className="mb-1 block text-sm font-semibold">
+                    Supplier (optional)
+                  </label>
+                  <input
+                    id="receive-supplier"
+                    type="text"
+                    className="w-full rounded-xl border border-[var(--color-border)] bg-[var(--color-bg-surface)] px-3 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-[var(--color-accent)]"
+                    value={supplier}
+                    onChange={(e) => setSupplier(e.target.value)}
+                  />
+                </div>
+                <p className="col-span-2 text-[11px] text-[var(--color-text-secondary)]">
+                  This variant is lot-tracked ({item?.trackingMode === 'LOT_EXPIRY' ? 'lot + expiry' : 'lot only'}). Each receipt adds its own batch; sales take the earliest-expiring lot first.
+                </p>
+              </div>
+            )}
 
             {/* Note */}
             <div>
