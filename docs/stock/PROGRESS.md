@@ -11,7 +11,7 @@
 | Layer | Name | Status | Notes |
 |---|---|---|---|
 | 0 | Audit and decisions | ✅ Done | `DECISIONS.md` (write-path inventory, answers to the 6 decisions), `FOUND_ISSUES.md`, baseline recorded |
-| 1 | Safe movements | ⏳ In progress (core + call sites wired) | `StockMovementService`; migration `20261229000000_stock_movement_safe`; wired: `transactions.create` (standard + composite), `inventory.updateVariant` / restock, `table-orders.closeOrder`, `bookings.addConsumption`, `equipment.issue`, `stock-batches.create`; `clientRequestId` idempotency; 8 new unit tests. Remaining: inventory creation paths (initial quantity at product/variant create), unused `InventoryRepository`, e2e concurrency test |
+| 1 | Safe movements | ✅ Done | `StockMovementService` (row lock `FOR UPDATE`, guarded out, set delta, idempotent replay, `itemUpdates`), migration `20261229000000_stock_movement_safe` with snapshot columns + `client_request_id` unique/org. Every production quantity writer routes through it: `transactions.create` (standard + composite), `inventory.updateVariant` / restock / creation paths (`create` variants, `addVariant`), `table-orders.closeOrder`, `bookings.addConsumption`, `equipment.issue`, `stock-batches.create`. New `stock-movement.service.spec` 8 tests; `stock-movement.e2e-spec` 4 tests (50 parallel sales → exactly 10, replay, snapshots immutable, guard) |
 | 2 | Lots | ☐ Pending | extend StockBatch, transaction-lot link, trackingMode, FEFO for all verticals, expiry statuses, invariant checker, backfill + dry run, chemist path on shared allocator |
 | 3 | Pack levels | ☐ Pending | PackagingUnit hierarchy, conversion helpers, sell/receive/count in any level, per-level barcode, mixed-unit display, migrate legacy packaging |
 | 4 | Products + receiving UX | ☐ Pending | new receive-stock flow, add variant/batch, Product.brand, matching improvements, assistant tools updated (merge tool deferred F2) |
@@ -87,3 +87,32 @@
     `addVariant`, also the new variant inside product reconciliation) and the
     unused `inventory.repository.ts` helpers; then the concurrency e2e + full
     gates.
+
+- **2026-12-29 — Layer 1 completed**:
+  - Creation paths moved to zero-create + opening movement:
+    `addVariant` (create quantity 0, then `direction:'in'` ADJUSTMENT with
+    reason `Opening stock for new inventory variant`, actor/source preserved,
+    returns merged final qty/status); new variant inside `create()` product
+    reconciliation; new-product creation creates variants at quantity 0 then
+    records opening movements for the returned variants (returned variant
+    quantities updated in-memory for the response). The only remaining
+    `inventoryItem.update` calls are metadata-only (tax fields, packaging,
+    soft delete, zero-restock metadata); `inventory.repository.ts` is unused
+    production-dead code (only its spec uses it).
+  - New `apps/backend/test/stock-movement.e2e-spec.ts` (real Postgres):
+    1) **50 concurrent SALE requests for 10 units → 10×201, 40×400, final
+       quantity 0, 10 ledger rows, `quantityAfter` covers 0..9, total change
+       −10** (row lock serializes; guard prevents oversell).
+    2) same `clientRequestId` sent twice → one ledger row, quantity decremented
+       once, both responses `newQuantity: 7`.
+    3) snapshot: `unitPrice=120`, `unitCost=90`, `costOfGoods=180`,
+       `enteredQuantity=2`, `netRevenue>0`, `isEstimated=false`; changing the
+       item's price to 999 does not rewrite the ledger row.
+    4) single sale larger than stock → 400, quantity unchanged, no ledger.
+  - Migration applied to local test DB `hf-pg-test` only
+    (`DATABASE_URL`/`DIRECT_URL` explicitly local). New e2e **4/4**.
+  - Full gates (Layer 1): `format:check` ✅ · `lint` ✅ (0 errors) · all
+    typechecks ✅ · theme 14/14 + generated CSS unchanged ✅ · frontend
+    **570/570** · admin 12/12 ✅ · backend unit **1086/1087** (only pre-existing
+    `gateway-config.spec.ts:87`) · backend e2e **68/68** (6 suites incl. new
+    stock-movement 4) · `pnpm build` 5/5 ✅.

@@ -85,7 +85,18 @@ function build(
   const $transaction = jest.fn(async (arg: any) =>
     Array.isArray(arg) ? Promise.all(arg) : arg(db),
   );
-  const $queryRaw = jest.fn(async () => [{ quantity: String(lockQuantity) }]);
+  const variantQuantities = new Map<string, number>();
+  for (const existingProduct of existingList as any[]) {
+    for (const existingVariant of existingProduct.variants ?? []) {
+      variantQuantities.set(existingVariant.id, Number(existingVariant.quantity));
+    }
+  }
+  const $queryRaw = jest.fn(async (_strings: unknown, ...values: unknown[]) => {
+    const itemId = String(values[0]);
+    const quantity =
+      itemId === 'v2' ? 0 : (variantQuantities.get(itemId) ?? lockQuantity);
+    return [{ quantity: String(quantity) }];
+  });
   const db: any = {
     product,
     inventoryItem,
@@ -296,7 +307,7 @@ describe('InventoryService — shared catalog upsert', () => {
 
 describe('InventoryService — variants and stock status', () => {
   it('adds an independently tracked variant only to a product in the same org', async () => {
-    const { service, product, inventoryItem } = build();
+    const { service, product, inventoryItem, inventoryTransaction } = build();
 
     await service.addVariant(
       'p1',
@@ -322,24 +333,25 @@ describe('InventoryService — variants and stock status', () => {
         data: expect.objectContaining({
           product: { connect: { id: 'p1' } },
           name: '5 kg bag',
-          quantity: 4,
+          quantity: 0,
           status: StockStatus.HEALTHY,
-          transactions: {
-            create: {
-              organization: { connect: { id: ORG } },
-              type: TransactionType.ADJUSTMENT,
-              quantityBefore: 0,
-              quantityChange: 4,
-              quantityAfter: 4,
-              reason: 'Opening stock for new inventory variant',
-              actorId: 'user_1',
-              source: 'assistant',
-            },
-          },
         }),
         include: { packaging: true },
       }),
     );
+    expect(inventoryTransaction.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({
+        organizationId: ORG,
+        itemId: 'v2',
+        type: TransactionType.ADJUSTMENT,
+        quantityBefore: 0,
+        quantityChange: 4,
+        quantityAfter: 4,
+        reason: 'Opening stock for new inventory variant',
+        actorId: 'user_1',
+        source: 'assistant',
+      }),
+    });
   });
 
   it('refuses to add a variant to a product in another org', async () => {
@@ -567,7 +579,7 @@ describe('InventoryService — variants and stock status', () => {
             product: { connect: { id: 'prod_panadol' } },
             name: 'Box of 100',
             unit: 'box',
-            quantity: 10,
+            quantity: 0,
           }),
         }),
       );

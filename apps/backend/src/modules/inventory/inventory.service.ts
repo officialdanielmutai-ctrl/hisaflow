@@ -8,7 +8,7 @@ import {
 import { PrismaService } from '../../infrastructure/prisma.service';
 import { CreateProductDto } from './dto/create-product.dto';
 import { UpdateProductDto, UpdateVariantDto } from './dto/update-product.dto';
-import { StockStatus, CatalogSource, TransactionType } from '@prisma/client';
+import { StockStatus, CatalogSource, TransactionType, Prisma } from '@prisma/client';
 import { matchInventoryProduct } from './inventory-matching';
 import { StockMovementService } from '../stock/stock-movement.service';
 
@@ -448,7 +448,7 @@ export class InventoryService {
                 ? StockStatus.LOW
                 : StockStatus.OUT_OF_STOCK;
 
-          await this.prisma.db.inventoryItem.create({
+          const createdFormat = await this.prisma.db.inventoryItem.create({
             data: {
               organization: { connect: { id: organizationId } },
               product: { connect: { id: targetProduct.id } },
@@ -456,7 +456,7 @@ export class InventoryService {
               unit: v.unit,
               measureValue: v.measureValue,
               measureUnit: v.measureUnit,
-              quantity: newQty,
+              quantity: 0,
               reorderThreshold,
               costPrice: v.costPrice,
               sellingPrice: v.sellingPrice,
@@ -488,22 +488,27 @@ export class InventoryService {
                     sellingPrice: p.sellingPrice,
                   })) || [],
               },
-              ...(newQty > 0 && {
-                transactions: {
-                  create: {
-                    organization: { connect: { id: organizationId } },
-                    type: TransactionType.ADJUSTMENT,
-                    quantityBefore: 0,
-                    quantityChange: newQty,
-                    quantityAfter: newQty,
-                    reason: 'Opening stock for new inventory format',
-                    source: 'manual',
-                  },
-                },
-              }),
             },
             include: { packaging: true },
           });
+
+          if (newQty > 0) {
+            const stockMovement = this.stockMovement;
+            if (!stockMovement) {
+              throw new Error('StockMovementService is not available');
+            }
+            await stockMovement.move({
+              organizationId,
+              itemId: createdFormat.id,
+              type: TransactionType.ADJUSTMENT,
+              direction: 'in',
+              quantity: newQty,
+              reason: 'Opening stock for new inventory format',
+              source: 'manual',
+              enteredQuantity: newQty,
+              isEstimated: false,
+            });
+          }
         }
       }
 
@@ -543,7 +548,7 @@ export class InventoryService {
             unit: v.unit,
             measureValue: v.measureValue,
             measureUnit: v.measureUnit,
-            quantity: v.quantity || 0,
+            quantity: 0,
             costPrice: v.costPrice,
             sellingPrice: v.sellingPrice,
             reorderThreshold: v.reorderThreshold || 0,
@@ -586,6 +591,32 @@ export class InventoryService {
       include: { variants: { include: { packaging: true } } },
     });
 
+    // Opening stock is recorded through the single stock writer (guarded
+    // increment + ledger row) rather than being written directly at creation.
+    const openingQuantities = variantsData.map((v) => Number(v.quantity || 0));
+    const createdVariants = Array.isArray(product.variants) ? product.variants : [];
+    if (createdVariants.some((_variant, index) => (openingQuantities[index] ?? 0) > 0)) {
+      const stockMovement = this.stockMovement;
+      if (!stockMovement) {
+        throw new Error('StockMovementService is not available');
+      }
+      for (let index = 0; index < createdVariants.length; index += 1) {
+        const initialQuantity = openingQuantities[index] ?? 0;
+        if (initialQuantity <= 0) continue;
+        await stockMovement.move({
+          organizationId,
+          itemId: createdVariants[index].id,
+          type: TransactionType.ADJUSTMENT,
+          direction: 'in',
+          quantity: initialQuantity,
+          reason: 'Opening stock for new inventory variant',
+          source: 'manual',
+          enteredQuantity: initialQuantity,
+          isEstimated: false,
+        });
+      }
+    }
+
     // Contribute barcode->product mappings to the shared catalog so other
     // orgs (or this org, on a different item) get an instant match later.
     // Fire-and-forget: never let a catalog write fail the actual create.
@@ -599,7 +630,14 @@ export class InventoryService {
       }).catch((error) => console.error('Catalog contribution failed:', error));
     }
 
-    return product;
+    if (createdVariants.length === 0) return product;
+    return {
+      ...product,
+      variants: createdVariants.map((variant, index) => ({
+        ...variant,
+        quantity: new Prisma.Decimal(openingQuantities[index] ?? Number(variant.quantity)),
+      })),
+    };
   }
 
   async addVariant(
@@ -635,7 +673,18 @@ export class InventoryService {
       throw new NotFoundException('Product not found in this organization.');
     }
 
-    return this.prisma.db.inventoryItem.create({
+    const stockMovement = this.stockMovement;
+    if (!stockMovement) {
+      throw new Error('StockMovementService is not available');
+    }
+    const finalStatus =
+      variant.quantity > variant.reorderThreshold
+        ? StockStatus.HEALTHY
+        : variant.quantity > 0
+          ? StockStatus.LOW
+          : StockStatus.OUT_OF_STOCK;
+
+    const created = await this.prisma.db.inventoryItem.create({
       data: {
         organization: { connect: { id: organizationId } },
         product: { connect: { id: product.id } },
@@ -643,39 +692,37 @@ export class InventoryService {
         unit: variant.unit,
         measureValue: variant.measureValue,
         measureUnit: variant.measureUnit,
-        quantity: variant.quantity,
+        quantity: 0,
         reorderThreshold: variant.reorderThreshold,
         costPrice: variant.costPrice,
         sellingPrice: variant.sellingPrice,
         barcode: variant.barcode,
         expiryDate: this.parseExpiryDate(variant.expiryDate),
         batchNumber: variant.batchNumber,
-        status:
-          variant.quantity > variant.reorderThreshold
-            ? StockStatus.HEALTHY
-            : variant.quantity > 0
-              ? StockStatus.LOW
-              : StockStatus.OUT_OF_STOCK,
+        status: finalStatus,
         packaging: {
           create: variant.packaging ?? [],
         },
-        ...(variant.quantity > 0 && {
-          transactions: {
-            create: {
-              organization: { connect: { id: organizationId } },
-              type: TransactionType.ADJUSTMENT,
-              quantityBefore: 0,
-              quantityChange: variant.quantity,
-              quantityAfter: variant.quantity,
-              reason: 'Opening stock for new inventory variant',
-              actorId: actorId ?? null,
-              source: actorId ? 'assistant' : 'manual',
-            },
-          },
-        }),
       },
       include: { packaging: true },
     });
+
+    if (variant.quantity > 0) {
+      await stockMovement.move({
+        organizationId,
+        itemId: created.id,
+        type: TransactionType.ADJUSTMENT,
+        direction: 'in',
+        quantity: variant.quantity,
+        reason: 'Opening stock for new inventory variant',
+        actorId: actorId ?? null,
+        source: actorId ? 'assistant' : 'manual',
+        enteredQuantity: variant.quantity,
+        isEstimated: false,
+      });
+    }
+
+    return { ...created, quantity: variant.quantity, status: finalStatus };
   }
 
   async update(id: string, dto: UpdateProductDto, organizationId: string) {
