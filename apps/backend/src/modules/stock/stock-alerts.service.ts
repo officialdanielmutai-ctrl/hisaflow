@@ -71,7 +71,12 @@ export class StockAlertsService {
         distinct: ['itemId'],
       }),
       this.prisma.db.stockBatch.findMany({
-        where: { organizationId, quantity: { gt: 0 }, expiryDate: { not: null }, status: 'ACTIVE' },
+        where: {
+          organizationId,
+          quantity: { gt: 0 },
+          expiryDate: { not: null },
+          status: { in: ['ACTIVE', 'EXPIRED'] },
+        },
         orderBy: { expiryDate: 'asc' },
         select: {
           id: true,

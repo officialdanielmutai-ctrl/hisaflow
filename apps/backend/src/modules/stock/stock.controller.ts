@@ -18,6 +18,7 @@ import { StockAnalyticsService } from './stock-analytics.service';
 import { StockEnabledGuard } from './stock-enabled.guard';
 import { StockAccessService } from './stock-access.service';
 import { StockAlertsService } from './stock-alerts.service';
+import { StockMaintenanceService } from './stock-maintenance.service';
 
 @UseGuards(ClerkAuthGuard, RolesGuard, StockEnabledGuard)
 @Controller('stock')
@@ -29,7 +30,15 @@ export class StockController {
     private readonly packLevels: PackLevelsService,
     private readonly stockAnalytics: StockAnalyticsService,
     private readonly stockAlerts: StockAlertsService,
+    private readonly stockMaintenance: StockMaintenanceService,
   ) {}
+
+  /** Run the expiry-status pass + invariant check for this organisation. */
+  @Roles(AppRole.OWNER, AppRole.MANAGER)
+  @Post('maintenance/run')
+  runMaintenance(@OrgContext() orgId: string) {
+    return this.stockMaintenance.run(orgId);
+  }
 
   @Get('alerts')
   stockAlertList(

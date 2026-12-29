@@ -10,6 +10,7 @@ import { StockAvailabilityController } from './stock.controller';
 import { StockEnabledGuard } from './stock-enabled.guard';
 import { StockAccessService } from './stock-access.service';
 import { StockAlertsService } from './stock-alerts.service';
+import { StockMaintenanceService } from './stock-maintenance.service';
 
 @Module({
   controllers: [StockController, StockAvailabilityController],
@@ -23,6 +24,7 @@ import { StockAlertsService } from './stock-alerts.service';
     StockAccessService,
     StockEnabledGuard,
     StockAlertsService,
+    StockMaintenanceService,
   ],
   exports: [
     StockMovementService,
@@ -33,6 +35,7 @@ import { StockAlertsService } from './stock-alerts.service';
     StockAnalyticsService,
     StockAccessService,
     StockAlertsService,
+    StockMaintenanceService,
   ],
 })
 export class StockMovementModule {}

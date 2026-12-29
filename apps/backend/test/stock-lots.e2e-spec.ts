@@ -754,4 +754,41 @@ describe('Stock lots — FEFO and expiry (e2e, real Postgres)', () => {
     });
     expect(after.every((alert) => alert.status === 'RESOLVED')).toBe(true);
   });
+
+  it('marks expired lots EXPIRED and runs the invariant check via maintenance', async () => {
+    const { org, owner, item } = await seedOrg('Maintenance', 'LOT_EXPIRY');
+    await receive(org.id, item.id, 6, 'OLD', '2020-05-01', 10);
+    const before = await prisma.db.stockBatch.findFirstOrThrow({
+      where: { organizationId: org.id, inventoryItemId: item.id },
+    });
+    expect(before.status).toBe('ACTIVE');
+
+    const response = await request(app, '/stock/maintenance/run', {
+      method: 'POST',
+      orgId: org.id,
+      userId: owner.id,
+    });
+    expect(response.status).toBe(201);
+    expect(response.body.expiredLots).toBe(1);
+    expect(response.body.invariants.checked).toBe(1);
+    expect(response.body.invariants.violations).toEqual([]);
+
+    const after = await prisma.db.stockBatch.findFirstOrThrow({
+      where: { id: before.id },
+    });
+    expect(after.status).toBe('EXPIRED');
+    expect(after.quantity.toString()).toBe('6');
+
+    // Expired lots with stock still appear in alerts so they can be written off.
+    const alerts = await request(app, '/stock/alerts', {
+      orgId: org.id,
+      userId: owner.id,
+    });
+    expect(
+      alerts.body.alerts.some(
+        (alert: { kind: string; lotId?: string }) =>
+          alert.kind === 'NEAR_EXPIRY' && alert.lotId === before.id,
+      ),
+    ).toBe(true);
+  });
 });
