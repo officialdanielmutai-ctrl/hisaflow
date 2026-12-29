@@ -387,3 +387,12 @@
 - **2026-12-29 — Layer 7 slice 5 (return to supplier)**:
   - `ReturnToSupplierDto` + `StockLotsService.returnToSupplier` + `POST /stock/lots/:lotId/return-to-supplier` (OWNER/MANAGER, flag-gated): for a lot-tracked lot with stock, returns the requested quantity (defaults to the whole remaining lot) as a `RETURN` movement with the explicit lot override, reason defaults `RETURN_TO_SUPPLIER`; validates quantity > 0 and ≤ remainder; explicit-lot path allows it on expired/quarantined stock; the lot auto-depletes when empty.
   - e2e stock-lots 13/13: receive 10 → return 3 (201 returned 3, newQuantity 7, lot ACTIVE, RETURN ledger −3 reason RETURN_TO_SUPPLIER, one lot link qty 3) → return 99 rejected 400 → return remainder 7 → lot 0 DEPLETED, item 0. Backend typecheck ✅.
+
+## Continuation status — 2026-12-29 (residual work delivered)
+
+- Product page detail sections + endpoints: `GET /stock/lots`, `GET /stock/movements`, analytics `variants[]` with packaging/baseQuantity; product page shows Variants/lots/pack levels + Recent movements.
+- Inventory overview: `StockInsightsPanel` on `/inventory` (availability-gated, top 8 by 7-day sales, days of cover, ABC for finance, movement class; filters All/Low cover/Dead stock/ABC A).
+- Alerts: `STOCK_WASTE` alert type migration; `POST /stock/alerts/sync` persists Alert rows (NEAR_EXPIRY→EXPIRY_RISK, LOW_COVER→LOW_STOCK, DEAD_STOCK→DEAD_STOCK, PROJECTED_WASTE→STOCK_WASTE), auto-resolves cleared conditions, push notification on transition to active via NotificationsService.
+- Actions/maintenance: return-to-supplier (RETURN movement, lot override), EXPIRED-lot pass + invariant check (`POST /stock/maintenance/run`), nightly @Cron at Africa/Nairobi midnight for flag-enabled orgs incl. alert sync; `docs/stock/RUNBOOK.md`.
+- **Final gates after continuation:** backend unit 1098/1099 (only pre-existing gateway-config failure), backend e2e **85/85 (8 suites)**, frontend 573/573, admin 12/12, theme 14/14, all typechecks, format:check, lint (0 errors), pnpm build 5/5.
+- **Still open:** assistant stock questions/tool wiring; Layer 4 add-variant/add-batch shortcuts, matching offers, brand edit UI, duplicate-merge (deferred); lazy trend charts + fuller a11y/theme pass; load/soak tests, production-copy dry run, staged rollout. All additive migrations applied to local hf-pg-test only — production untouched.
