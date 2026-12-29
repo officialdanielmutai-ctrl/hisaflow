@@ -1,0 +1,51 @@
+import { Body, Controller, Get, Post, UseGuards } from '@nestjs/common';
+import { ClerkAuthGuard } from '../../core/guards/clerk-auth.guard';
+import { RolesGuard } from '../../core/guards/roles.guard';
+import { Roles, AppRole } from '../../core/decorators/roles.decorator';
+import { OrgContext } from '../../core/decorators/org-context.decorator';
+import { CurrentUser } from '../../core/decorators/current-user.decorator';
+import { StockLotsService } from './stock-lots.service';
+import { StockInvariantsService } from './stock-invariants.service';
+import { StockBackfillService } from './stock-backfill.service';
+import { ReceiveStockDto } from './dto/stock.dto';
+
+@UseGuards(ClerkAuthGuard, RolesGuard)
+@Controller('stock')
+export class StockController {
+  constructor(
+    private readonly stockLots: StockLotsService,
+    private readonly stockInvariants: StockInvariantsService,
+    private readonly stockBackfill: StockBackfillService,
+  ) {}
+
+  /** Any authenticated org member can receive stock (creates a lot when tracked). */
+  @Post('receive')
+  receive(
+    @Body() dto: ReceiveStockDto,
+    @OrgContext() orgId: string,
+    @CurrentUser() user: { id?: string },
+  ) {
+    return this.stockLots.receive(orgId, user?.id, dto);
+  }
+
+  /** Owner/manager read-only invariant report (lot sum == quantity, ledger sum == quantity). */
+  @Roles(AppRole.OWNER, AppRole.MANAGER)
+  @Get('invariants')
+  checkInvariants(@OrgContext() orgId: string) {
+    return this.stockInvariants.checkOrganization(orgId);
+  }
+
+  /** Dry-run: what opening lots would be created / items enabled (no writes). */
+  @Roles(AppRole.OWNER, AppRole.MANAGER)
+  @Get('backfill/preview')
+  backfillPreview(@OrgContext() orgId: string) {
+    return this.stockBackfill.preview(orgId);
+  }
+
+  /** Apply the displayed plan (owner only; additive lots + tracking enable). */
+  @Roles(AppRole.OWNER)
+  @Post('backfill')
+  backfillApply(@OrgContext() orgId: string) {
+    return this.stockBackfill.apply(orgId);
+  }
+}

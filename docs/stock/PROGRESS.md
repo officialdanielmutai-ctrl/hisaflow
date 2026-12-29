@@ -12,7 +12,7 @@
 |---|---|---|---|
 | 0 | Audit and decisions | ✅ Done | `DECISIONS.md` (write-path inventory, answers to the 6 decisions), `FOUND_ISSUES.md`, baseline recorded |
 | 1 | Safe movements | ✅ Done | `StockMovementService` (row lock `FOR UPDATE`, guarded out, set delta, idempotent replay, `itemUpdates`), migration `20261229000000_stock_movement_safe` with snapshot columns + `client_request_id` unique/org. Every production quantity writer routes through it: `transactions.create` (standard + composite), `inventory.updateVariant` / restock / creation paths (`create` variants, `addVariant`), `table-orders.closeOrder`, `bookings.addConsumption`, `equipment.issue`, `stock-batches.create`. New `stock-movement.service.spec` 8 tests; `stock-movement.e2e-spec` 4 tests (50 parallel sales → exactly 10, replay, snapshots immutable, guard) |
-| 2 | Lots | ◐ In progress (schema + allocator + expiry done) | migration `20261229010000_add_stock_lots`: `StockTrackingMode`/`StockBatchStatus`, InventoryItem `trackingMode`/`baseUnit`/`allowSellExpired`/`leadTimeDays`, StockBatch expiry nullable + `quantityReceived`/`unitCost`/`supplierName`/`receiptTransactionId`/`status`/`note`, new `InventoryTransactionLot`. `StockMovementService` now allocates FEFO for tracked `out` (expiry first, no-expiry last, then oldest; skips QUARANTINED/RECALLED/expired unless `allowSellExpired`; guarded lot decrement + link + weighted cost); tracked `in` requires `receivedLot` (creates lot + link; LOT_EXPIRY requires expiry); direct `set` refused. Legacy chemist batch path skipped for tracked variants. Remaining: receiving service/API, invariant checker, backfill/dry-run, lot expiry status job |
+| 2 | Lots | ✅ Done | migration `20261229010000_add_stock_lots`: `StockTrackingMode`/`StockBatchStatus`, InventoryItem `trackingMode`/`baseUnit`/`allowSellExpired`/`leadTimeDays`, StockBatch expiry nullable + `quantityReceived`/`unitCost`/`supplierName`/`receiptTransactionId`/`status`/`note`, new `InventoryTransactionLot`. FEFO allocator for tracked `out` (expiry first, no-expiry last, then oldest; skips QUARANTINED/RECALLED/expired unless `allowSellExpired`; guarded decrement + link + weighted cost + DEPLETED). Tracked `in` creates a lot. `POST /stock/receive` receiving service (idempotent, tracked creates lot, untracked no lot), `GET /stock/invariants` (owner/manager), `GET /stock/backfill/preview` + `POST /stock/backfill` (owner): CHEMIST opening-lot backfill with dry run (keeps old batches, one UNTRACKED-OPENING lot for the difference, normalises quantityReceived, enables LOT_EXPIRY). Legacy chemist batch path skipped for tracked variants. 15 unit + 6 e2e tests |
 | 3 | Pack levels | ☐ Pending | PackagingUnit hierarchy, conversion helpers, sell/receive/count in any level, per-level barcode, mixed-unit display, migrate legacy packaging |
 | 4 | Products + receiving UX | ☐ Pending | new receive-stock flow, add variant/batch, Product.brand, matching improvements, assistant tools updated (merge tool deferred F2) |
 | 5 | Analytics engine | ☐ Pending | velocity, days of cover, reorder point, sell-through, revenue share, ABC, movement class, projected waste, period comparison, permission-aware, estimated backfill |
@@ -145,3 +145,33 @@
     local `DATABASE_URL`/`DIRECT_URL`.
   - Not yet: receiving service/API, invariant checker, backfill + dry run,
     expiry status job. Full gates after the receiving/backfill pieces.
+
+- **2026-12-29 — Layer 2 completed**:
+  - `StockLotsService` + `POST /stock/receive` (`ReceiveStockDto`): verifies the
+    variant is in the caller's org, records a `PURCHASE` movement via the
+    movement service; tracked variants get an ACTIVE lot + link, untracked
+    variants just get the running quantity; returns `{success, newQuantity,
+    transactionId, lot}`; `clientRequestId` makes receipts idempotent.
+  - `StockInvariantsService` + `GET /stock/invariants` (OWNER/MANAGER): per item
+    `LEDGER_MISMATCH` (sum of quantityChange ≠ quantity), tracked
+    `LOT_MISMATCH` (sum lot remainders ≠ quantity), `NEGATIVE_LOT`. Returns
+    `{checked, violations}` — reports, never throws.
+  - `StockBackfillService` + `GET /stock/backfill/preview` (owner/manager dry
+    run) and `POST /stock/backfill` (owner): for CHEMIST orgs sets target
+    LOT_EXPIRY, keeps existing StockBatch rows, adds one `UNTRACKED-OPENING`
+    (or `OPENING`, using item batchNumber/expiryDate/costPrice) lot for
+    `quantity − batch total`, normalises `quantityReceived`; negative
+    differences are reported and skipped. Preview writes nothing. Non-chemist
+    orgs are not eligible in this release.
+  - e2e `stock-lots` **6/6** (new: tracked receive → lot fields + PURCHASE
+    ledger + link, idempotent receipt retry, invariant clean + STAFF 403;
+    untracked receive creates no lot; chemist backfill preview → apply →
+    LOT_EXPIRY enabled, 3 lots summing to quantity 10, no LOT_MISMATCH).
+  - Remaining Layer 2 follow-ups: materialised EXPIRED status job (expired lots
+    are already skipped dynamically by date), non-chemist opt-in backfill,
+    daily/category expiry thresholds.
+  - Full gates (Layer 2): `format:check` ✅ · `lint` ✅ (0 errors) · all
+    typechecks ✅ · theme 14/14 + generated CSS unchanged ✅ · frontend
+    570/570 · admin 12/12 · backend unit **1093/1094** (only pre-existing
+    `gateway-config.spec.ts:87`) · backend e2e **74/74** (7 suites) ·
+    `pnpm build` 5/5 ✅.

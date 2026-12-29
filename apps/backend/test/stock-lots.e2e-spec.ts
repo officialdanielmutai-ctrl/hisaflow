@@ -23,7 +23,10 @@ describe('Stock lots — FEFO and expiry (e2e, real Postgres)', () => {
     await truncateAll(prisma);
   });
 
-  async function seedOrg(label: string, trackingMode: 'LOT_EXPIRY' | 'LOT') {
+  async function seedOrg(
+    label: string,
+    trackingMode: 'NONE' | 'LOT' | 'LOT_EXPIRY',
+  ) {
     const org = await prisma.db.organization.create({
       data: { name: label, businessType: 'RETAIL' },
     });
@@ -159,5 +162,225 @@ describe('Stock lots — FEFO and expiry (e2e, real Postgres)', () => {
       where: { organizationId: org.id },
     });
     expect(lotCount).toBe(0);
+  });
+
+  it('receives a tracked variant through POST /stock/receive and the invariant checker is clean', async () => {
+    const { org, owner, item } = await seedOrg('Receive', 'LOT_EXPIRY');
+
+    const response = await request(app, '/stock/receive', {
+      method: 'POST',
+      orgId: org.id,
+      userId: owner.id,
+      body: {
+        itemId: item.id,
+        quantity: 5,
+        batchNumber: 'R1',
+        expiryDate: '2027-03-01',
+        unitCost: 30,
+        supplierName: 'Acme',
+        clientRequestId: 'recv-1',
+      },
+    });
+    expect(response.status).toBe(201);
+    expect(response.body.success).toBe(true);
+    expect(response.body.newQuantity).toBe(5);
+
+    const lot = await prisma.db.stockBatch.findFirstOrThrow({
+      where: { organizationId: org.id, inventoryItemId: item.id },
+    });
+    expect(lot.batchNumber).toBe('R1');
+    expect(lot.status).toBe('ACTIVE');
+    expect(lot.quantity.toString()).toBe('5');
+    expect(lot.quantityReceived?.toString()).toBe('5');
+    expect(lot.unitCost?.toString()).toBe('30');
+    expect(lot.supplierName).toBe('Acme');
+    expect(lot.receiptTransactionId).toBeTruthy();
+    expect(lot.expiryDate?.toISOString()).toBe('2027-03-01T00:00:00.000Z');
+
+    const ledger = await prisma.db.inventoryTransaction.findFirstOrThrow({
+      where: { organizationId: org.id, itemId: item.id },
+    });
+    expect(ledger.type).toBe('PURCHASE');
+    expect(ledger.unitCost?.toString()).toBe('30');
+    expect(ledger.quantityAfter.toString()).toBe('5');
+    const links = await prisma.db.inventoryTransactionLot.findMany({
+      where: { transactionId: ledger.id },
+    });
+    expect(links).toHaveLength(1);
+
+    // Same clientRequestId again: no new lot, no new movement, quantity unchanged.
+    const retry = await request(app, '/stock/receive', {
+      method: 'POST',
+      orgId: org.id,
+      userId: owner.id,
+      body: {
+        itemId: item.id,
+        quantity: 5,
+        batchNumber: 'R1',
+        expiryDate: '2027-03-01',
+        unitCost: 30,
+        supplierName: 'Acme',
+        clientRequestId: 'recv-1',
+      },
+    });
+    expect(retry.status).toBe(201);
+    expect(retry.body.newQuantity).toBe(5);
+    expect(
+      await prisma.db.stockBatch.count({ where: { organizationId: org.id } }),
+    ).toBe(1);
+    expect(
+      await prisma.db.inventoryTransaction.count({
+        where: { organizationId: org.id, itemId: item.id },
+      }),
+    ).toBe(1);
+
+    const invariants = await request(app, '/stock/invariants', {
+      orgId: org.id,
+      userId: owner.id,
+    });
+    expect(invariants.status).toBe(200);
+    expect(invariants.body).toEqual({ checked: 1, violations: [] });
+
+    const staff = await prisma.db.user.create({
+      data: { clerkId: 'Receive-staff', name: 'Staff' },
+    });
+    await prisma.db.orgMembership.create({
+      data: { organizationId: org.id, userId: staff.id, role: 'STAFF' },
+    });
+    const forbidden = await request(app, '/stock/invariants', {
+      orgId: org.id,
+      userId: staff.id,
+    });
+    expect(forbidden.status).toBe(403);
+  });
+
+  it('receives an untracked variant without creating a lot', async () => {
+    const { org, owner, item } = await seedOrg('Plain', 'NONE');
+
+    const response = await request(app, '/stock/receive', {
+      method: 'POST',
+      orgId: org.id,
+      userId: owner.id,
+      body: { itemId: item.id, quantity: 4, unitCost: 10 },
+    });
+    expect(response.status).toBe(201);
+    expect(response.body.newQuantity).toBe(4);
+    expect(
+      await prisma.db.stockBatch.count({ where: { organizationId: org.id } }),
+    ).toBe(0);
+
+    const ledger = await prisma.db.inventoryTransaction.findFirstOrThrow({
+      where: { organizationId: org.id, itemId: item.id },
+    });
+    expect(ledger.type).toBe('PURCHASE');
+    expect(ledger.unitCost?.toString()).toBe('10');
+    expect(ledger.quantityAfter.toString()).toBe('4');
+
+    const invariants = await request(app, '/stock/invariants', {
+      orgId: org.id,
+      userId: owner.id,
+    });
+    expect(invariants.body).toEqual({ checked: 1, violations: [] });
+  });
+
+  it('previews and applies a chemist opening-lot backfill with zero unexplained differences', async () => {
+    const org = await prisma.db.organization.create({
+      data: { name: 'Backfill', businessType: 'CHEMIST' },
+    });
+    const owner = await prisma.db.user.create({
+      data: { clerkId: 'Backfill-owner', name: 'Owner' },
+    });
+    await prisma.db.orgMembership.create({
+      data: { organizationId: org.id, userId: owner.id, role: 'OWNER' },
+    });
+    const item = await prisma.db.inventoryItem.create({
+      data: {
+        organizationId: org.id,
+        name: 'Amoxil',
+        unit: 'capsule',
+        quantity: new Prisma.Decimal(10),
+        costPrice: new Prisma.Decimal(20),
+        expiryDate: new Date('2027-06-30'),
+        trackingMode: 'NONE',
+      },
+    });
+    await prisma.db.stockBatch.createMany({
+      data: [
+        {
+          organizationId: org.id,
+          inventoryItemId: item.id,
+          batchNumber: 'B1',
+          expiryDate: new Date('2027-01-01'),
+          quantity: new Prisma.Decimal(5),
+          costPrice: new Prisma.Decimal(18),
+        },
+        {
+          organizationId: org.id,
+          inventoryItemId: item.id,
+          batchNumber: 'B2',
+          expiryDate: new Date('2027-02-01'),
+          quantity: new Prisma.Decimal(2),
+          costPrice: new Prisma.Decimal(19),
+        },
+      ],
+    });
+
+    const preview = await request(app, '/stock/backfill/preview', {
+      orgId: org.id,
+      userId: owner.id,
+    });
+    expect(preview.status).toBe(200);
+    expect(preview.body.eligible).toBe(true);
+    expect(preview.body.differences).toEqual([]);
+    const plan = preview.body.items.find(
+      (entry: any) => entry.itemId === item.id,
+    );
+    expect(plan.existingLotTotal).toBe(7);
+    expect(plan.lotsToCreate).toEqual([
+      expect.objectContaining({
+        quantity: 3,
+        batchNumber: 'UNTRACKED-OPENING',
+        expiryDate: '2027-06-30T00:00:00.000Z',
+        unitCost: 20,
+      }),
+    ]);
+
+    // Dry run writes nothing.
+    const beforeApply = await prisma.db.inventoryItem.findUniqueOrThrow({
+      where: { id: item.id },
+    });
+    expect(beforeApply.trackingMode).toBe('NONE');
+    expect(
+      await prisma.db.stockBatch.count({ where: { inventoryItemId: item.id } }),
+    ).toBe(2);
+
+    const applied = await request(app, '/stock/backfill', {
+      method: 'POST',
+      orgId: org.id,
+      userId: owner.id,
+    });
+    expect(applied.status).toBe(201);
+    expect(applied.body.applied).toBeGreaterThanOrEqual(1);
+
+    const updated = await prisma.db.inventoryItem.findUniqueOrThrow({
+      where: { id: item.id },
+    });
+    expect(updated.trackingMode).toBe('LOT_EXPIRY');
+    const lots = await prisma.db.stockBatch.findMany({
+      where: { inventoryItemId: item.id },
+    });
+    expect(lots).toHaveLength(3);
+    expect(lots.reduce((sum, lot) => sum + Number(lot.quantity), 0)).toBe(10);
+    expect(lots.every((lot) => lot.quantityReceived !== null)).toBe(true);
+
+    const invariants = await request(app, '/stock/invariants', {
+      orgId: org.id,
+      userId: owner.id,
+    });
+    expect(
+      invariants.body.violations.filter(
+        (violation: any) => violation.kind === 'LOT_MISMATCH',
+      ),
+    ).toEqual([]);
   });
 });

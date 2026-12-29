@@ -1,0 +1,50 @@
+import {
+  IsNotEmpty,
+  IsNumber,
+  IsOptional,
+  IsString,
+  Min,
+} from 'class-validator';
+
+export class ReceiveStockDto {
+  @IsString()
+  @IsNotEmpty()
+  itemId!: string;
+
+  @IsNumber()
+  @Min(0.001)
+  quantity!: number;
+
+  /** Lot number (optional for tracking-off variants; generated when absent). */
+  @IsOptional()
+  @IsString()
+  batchNumber?: string;
+
+  /** ISO date. Required for LOT_EXPIRY variants. */
+  @IsOptional()
+  @IsString()
+  expiryDate?: string;
+
+  /** Unit cost per base unit. */
+  @IsOptional()
+  @IsNumber()
+  @Min(0)
+  unitCost?: number;
+
+  @IsOptional()
+  @IsString()
+  supplierName?: string;
+
+  @IsOptional()
+  @IsString()
+  note?: string;
+
+  @IsOptional()
+  @IsString()
+  receivedAt?: string;
+
+  /** Client-generated idempotency key for the receipt movement. */
+  @IsOptional()
+  @IsString()
+  clientRequestId?: string;
+}
