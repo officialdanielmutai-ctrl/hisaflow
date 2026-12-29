@@ -2,6 +2,7 @@ import { INestApplication } from '@nestjs/common';
 import { Prisma, TransactionType } from '@prisma/client';
 import { PrismaService } from '../src/infrastructure/prisma.service';
 import { StockMovementService } from '../src/modules/stock/stock-movement.service';
+import { formatMixedQuantity } from '../src/modules/stock/pack-levels';
 import { createE2eApp, request, truncateAll } from './utils/e2e-app';
 
 describe('Stock lots — FEFO and expiry (e2e, real Postgres)', () => {
@@ -382,5 +383,132 @@ describe('Stock lots — FEFO and expiry (e2e, real Postgres)', () => {
         (violation: any) => violation.kind === 'LOT_MISMATCH',
       ),
     ).toEqual([]);
+  });
+
+  it('converts capsule → can → box both ways, resolves barcodes and rejects invalid hierarchies', async () => {
+    const { org, owner, item } = await seedOrg('Packs', 'NONE');
+
+    const can = await request(app, '/stock/pack-levels', {
+      method: 'POST',
+      orgId: org.id,
+      userId: owner.id,
+      body: {
+        variantId: item.id,
+        name: 'can',
+        quantityPerUnit: 60,
+        barcode: 'CAN-1',
+      },
+    });
+    expect(can.status).toBe(201);
+    expect(can.body.baseQuantity).toBe(60);
+
+    const box = await request(app, '/stock/pack-levels', {
+      method: 'POST',
+      orgId: org.id,
+      userId: owner.id,
+      body: {
+        variantId: item.id,
+        name: 'box',
+        parentLevelId: can.body.id,
+        unitsPerParent: 24,
+        barcode: 'BOX-1',
+      },
+    });
+    expect(box.status).toBe(201);
+    expect(box.body.baseQuantity).toBe(1440);
+
+    // A second base pack level is rejected.
+    const secondBase = await request(app, '/stock/pack-levels', {
+      method: 'POST',
+      orgId: org.id,
+      userId: owner.id,
+      body: { variantId: item.id, name: 'tray', quantityPerUnit: 12 },
+    });
+    expect(secondBase.status).toBe(400);
+
+    // Zero factor rejected.
+    const zero = await request(app, '/stock/pack-levels', {
+      method: 'POST',
+      orgId: org.id,
+      userId: owner.id,
+      body: {
+        variantId: item.id,
+        name: 'pallet',
+        parentLevelId: box.body.id,
+        unitsPerParent: 0,
+      },
+    });
+    expect(zero.status).toBe(400);
+
+    const lookup = await request(app, '/stock/pack-levels/barcode/BOX-1', {
+      orgId: org.id,
+      userId: owner.id,
+    });
+    expect(lookup.status).toBe(200);
+    expect(lookup.body.id).toBe(box.body.id);
+    expect(lookup.body.baseQuantity).toBe(1440);
+
+    // Receive 5 boxes → 7200 capsules in the running quantity.
+    const received = await request(app, '/stock/receive', {
+      method: 'POST',
+      orgId: org.id,
+      userId: owner.id,
+      body: { itemId: item.id, quantity: 5, packLevelId: box.body.id },
+    });
+    expect(received.status).toBe(201);
+    expect(received.body.newQuantity).toBe(7200);
+    const receiveLedger = await prisma.db.inventoryTransaction.findFirstOrThrow({
+      where: { organizationId: org.id, itemId: item.id, type: 'PURCHASE' },
+    });
+    expect(receiveLedger.enteredQuantity?.toString()).toBe('5');
+    expect(receiveLedger.enteredPackLevelId).toBe(box.body.id);
+    expect(receiveLedger.quantityChange.toString()).toBe('7200');
+
+    // Sell 3 cans → 180 capsules.
+    const sold = await request(app, '/transactions', {
+      method: 'POST',
+      orgId: org.id,
+      userId: owner.id,
+      body: { itemId: item.id, type: 'SALE', quantity: 3, packLevelId: can.body.id },
+    });
+    expect(sold.status).toBe(201);
+    expect(sold.body.newQuantity).toBe(7020);
+    const saleLedger = await prisma.db.inventoryTransaction.findFirstOrThrow({
+      where: { organizationId: org.id, itemId: item.id, type: 'SALE' },
+    });
+    expect(saleLedger.enteredQuantity?.toString()).toBe('3');
+    expect(saleLedger.enteredPackLevelId).toBe(can.body.id);
+    expect(saleLedger.quantityChange.toString()).toBe('-180');
+
+    const refreshed = await prisma.db.inventoryItem.findUniqueOrThrow({
+      where: { id: item.id },
+    });
+    expect(refreshed.quantity.toString()).toBe('7020');
+
+    const listing = await request(app, `/stock/pack-levels/${item.id}`, {
+      orgId: org.id,
+      userId: owner.id,
+    });
+    expect(listing.status).toBe(200);
+    expect(listing.body.levels).toHaveLength(2);
+    expect(
+      formatMixedQuantity(
+        7020,
+        listing.body.levels.map((level: any) => ({
+          id: level.id,
+          name: level.name,
+          quantityPerUnit: Number(level.quantityPerUnit),
+          parentLevelId: level.parentLevelId,
+          unitsPerParent: level.unitsPerParent,
+        })),
+        'capsule',
+      ),
+    ).toBe('4 box + 21 can');
+
+    const invariants = await request(app, '/stock/invariants', {
+      orgId: org.id,
+      userId: owner.id,
+    });
+    expect(invariants.body).toEqual({ checked: 1, violations: [] });
   });
 });

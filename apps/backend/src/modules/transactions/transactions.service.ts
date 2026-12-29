@@ -7,6 +7,7 @@ import { TaxResolutionService } from '../tax/tax-resolution.service';
 import { KraLiteStatus } from '@prisma/client';
 import { TransactionType } from '@prisma/client';
 import { StockMovementService } from '../stock/stock-movement.service';
+import { PackLevelsService } from '../stock/pack-levels.service';
 
 export interface TransactionWithItem {
   id: string;
@@ -29,6 +30,7 @@ export class TransactionsService {
     private readonly creditService: CreditService,
     @Optional() private readonly taxResolution?: TaxResolutionService,
     @Optional() private readonly stockMovement?: StockMovementService,
+    @Optional() private readonly packLevels?: PackLevelsService,
   ) {}
 
   private async resolveSaleTaxSnapshot(
@@ -99,6 +101,33 @@ export class TransactionsService {
     const isDeduction =
       dto.type === TransactionTypeDto.SALE ||
       dto.type === TransactionTypeDto.WASTAGE;
+
+    // Layer 3: the cashier may enter a quantity in any pack level (box, can).
+    // Everything below is in base units; the ledger keeps the entered count +
+    // pack level id alongside the converted base quantity.
+    let baseQuantity = dto.quantity;
+    let packUnitPrice: number | null = null;
+    if (dto.packLevelId) {
+      if (!this.packLevels) {
+        throw new Error('PackLevelsService is not available');
+      }
+      const { level, baseQuantity: unitsPerLevel } =
+        await this.packLevels.resolveBaseQuantity(
+          organizationId,
+          dto.itemId,
+          dto.packLevelId,
+        );
+      if (isDeduction && !level.canSell) {
+        throw new BadRequestException('This pack level cannot be sold.');
+      }
+      if (!isDeduction && !level.canBuy) {
+        throw new BadRequestException('This pack level cannot be bought.');
+      }
+      baseQuantity = Math.round(dto.quantity * unitsPerLevel * 1000) / 1000;
+      if (level.sellingPrice !== null && level.sellingPrice !== undefined) {
+        packUnitPrice = Number(level.sellingPrice) / unitsPerLevel;
+      }
+    }
 
     // Determine tiered selling price if applicable
     let appliedTierPrice: number | null = null;
@@ -240,16 +269,17 @@ export class TransactionsService {
       }
     }
 
-    const standardUnitPrice = appliedTierPrice ?? Number(product.sellingPrice ?? 0);
+    const standardUnitPrice =
+      appliedTierPrice ?? packUnitPrice ?? Number(product.sellingPrice ?? 0);
     const standardTaxSnapshot = await this.resolveSaleTaxSnapshot(
       organizationId,
       product,
-      dto,
+      { ...dto, quantity: baseQuantity },
       standardUnitPrice,
     );
 
     const isSale = dto.type === TransactionTypeDto.SALE;
-    const amountTotal = standardUnitPrice > 0 ? standardUnitPrice * dto.quantity : 0;
+    const amountTotal = standardUnitPrice > 0 ? standardUnitPrice * baseQuantity : 0;
     const netRevenue = isSale
       ? Number((standardTaxSnapshot as { netAmount?: unknown }).netAmount ?? amountTotal)
       : undefined;
@@ -268,7 +298,7 @@ export class TransactionsService {
           itemId: dto.itemId,
           type: dto.type as unknown as TransactionType,
           direction: isDeduction ? 'out' : 'in',
-          quantity: dto.quantity,
+          quantity: baseQuantity,
           reason: dto.note ?? null,
           actorId: actorContext?.actorId ?? null,
           source: dto.isCredit ? 'credit' : 'manual',
@@ -278,11 +308,12 @@ export class TransactionsService {
             : (dto.metadata ?? undefined),
           clientRequestId: dto.clientRequestId ?? null,
           enteredQuantity: dto.quantity,
+          enteredPackLevelId: dto.packLevelId ?? null,
           unitPrice: isSale ? standardUnitPrice : undefined,
           unitCost: unitCostValue,
           netRevenue,
           costOfGoods: isSale
-            ? Math.round(unitCostValue * dto.quantity * 100) / 100
+            ? Math.round(unitCostValue * baseQuantity * 100) / 100
             : undefined,
           isEstimated: false,
           extra: standardTaxSnapshot as Record<string, unknown>,

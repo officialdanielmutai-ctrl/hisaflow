@@ -56,4 +56,9 @@ export class CreateTransactionDto {
   @IsOptional()
   @IsString()
   clientRequestId?: string;
+
+  /** Optional pack level the entered quantity is counted in (converted to base units). */
+  @IsOptional()
+  @IsString()
+  packLevelId?: string;
 }

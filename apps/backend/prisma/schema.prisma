@@ -268,9 +268,19 @@ model PackagingUnit {
   costPrice       Decimal? @map("cost_price") @db.Decimal(12, 2)
   sellingPrice    Decimal? @map("selling_price") @db.Decimal(12, 2)
 
+  // Stock upgrade Layer 3 — pack-level hierarchy.
+  parentLevelId  String?  @map("parent_level_id")
+  unitsPerParent Int?     @map("units_per_parent")
+  canSell        Boolean  @default(true) @map("can_sell")
+  canBuy         Boolean  @default(true) @map("can_buy")
+  canCount       Boolean  @default(true) @map("can_count")
+
   variant InventoryItem @relation(fields: [variantId], references: [id], onDelete: Cascade)
+  parentLevel PackagingUnit?  @relation("PackLevelParent", fields: [parentLevelId], references: [id], onDelete: SetNull)
+  childLevels PackagingUnit[] @relation("PackLevelParent")
 
   @@index([variantId])
+  @@index([parentLevelId])
   @@map("packaging_units")
 }
 

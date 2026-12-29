@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Post, UseGuards } from '@nestjs/common';
+import { Body, Controller, Get, Param, Post, UseGuards } from '@nestjs/common';
 import { ClerkAuthGuard } from '../../core/guards/clerk-auth.guard';
 import { RolesGuard } from '../../core/guards/roles.guard';
 import { Roles, AppRole } from '../../core/decorators/roles.decorator';
@@ -8,6 +8,8 @@ import { StockLotsService } from './stock-lots.service';
 import { StockInvariantsService } from './stock-invariants.service';
 import { StockBackfillService } from './stock-backfill.service';
 import { ReceiveStockDto } from './dto/stock.dto';
+import { CreatePackLevelDto } from './dto/pack-level.dto';
+import { PackLevelsService } from './pack-levels.service';
 
 @UseGuards(ClerkAuthGuard, RolesGuard)
 @Controller('stock')
@@ -16,7 +18,33 @@ export class StockController {
     private readonly stockLots: StockLotsService,
     private readonly stockInvariants: StockInvariantsService,
     private readonly stockBackfill: StockBackfillService,
+    private readonly packLevels: PackLevelsService,
   ) {}
+
+  @Get('pack-levels/:variantId')
+  listPackLevels(
+    @Param('variantId') variantId: string,
+    @OrgContext() orgId: string,
+  ) {
+    return this.packLevels.list(orgId, variantId);
+  }
+
+  @Roles(AppRole.OWNER, AppRole.MANAGER)
+  @Post('pack-levels')
+  createPackLevel(
+    @Body() dto: CreatePackLevelDto,
+    @OrgContext() orgId: string,
+  ) {
+    return this.packLevels.create(orgId, dto);
+  }
+
+  @Get('pack-levels/barcode/:code')
+  findPackLevelByBarcode(
+    @Param('code') code: string,
+    @OrgContext() orgId: string,
+  ) {
+    return this.packLevels.findByBarcode(orgId, code);
+  }
 
   /** Any authenticated org member can receive stock (creates a lot when tracked). */
   @Post('receive')

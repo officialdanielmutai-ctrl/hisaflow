@@ -1,8 +1,11 @@
-import { Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import { StockBatch, TransactionType } from '@prisma/client';
 import { PrismaService } from '../../infrastructure/prisma.service';
 import { StockMovementService } from './stock-movement.service';
 import { ReceiveStockDto } from './dto/stock.dto';
+import { PackLevelsService } from './pack-levels.service';
+
+const round3 = (value: number) => Math.round(value * 1000) / 1000;
 
 /**
  * Layer 2 — receiving stock. One flow for every variant: it records a PURCHASE
@@ -15,6 +18,7 @@ export class StockLotsService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly stockMovement: StockMovementService,
+    private readonly packLevels: PackLevelsService,
   ) {}
 
   async receive(
@@ -29,17 +33,33 @@ export class StockLotsService {
     if (!item) throw new NotFoundException('Inventory item not found');
 
     const isTracked = item.trackingMode !== 'NONE';
+    let baseQuantity = dto.quantity;
+    let enteredPackLevelId: string | null = null;
+    if (dto.packLevelId) {
+      const { level, baseQuantity: unitsPerLevel } =
+        await this.packLevels.resolveBaseQuantity(
+          organizationId,
+          dto.itemId,
+          dto.packLevelId,
+        );
+      if (!level.canBuy) {
+        throw new BadRequestException('This pack level cannot be bought.');
+      }
+      baseQuantity = round3(dto.quantity * unitsPerLevel);
+      enteredPackLevelId = dto.packLevelId;
+    }
     const movement = await this.stockMovement.move({
       organizationId,
       itemId: dto.itemId,
       type: TransactionType.PURCHASE,
       direction: 'in',
-      quantity: dto.quantity,
+      quantity: baseQuantity,
       reason: dto.note ?? 'Stock received',
       actorId: actorId ?? null,
       source: 'manual',
       unitCost: dto.unitCost,
       enteredQuantity: dto.quantity,
+      enteredPackLevelId,
       clientRequestId: dto.clientRequestId ?? null,
       isEstimated: false,
       receivedLot: isTracked
