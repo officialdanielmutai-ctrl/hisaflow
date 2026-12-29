@@ -1,7 +1,8 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, Optional } from '@nestjs/common';
 import { AlertSeverity, AlertType } from '@prisma/client';
 import { PrismaService } from '../../infrastructure/prisma.service';
 import { StockAnalyticsService } from './stock-analytics.service';
+import { NotificationsService } from '../notifications/notifications.service';
 
 export type StockAlertKind = 'NEAR_EXPIRY' | 'LOW_COVER' | 'DEAD_STOCK' | 'PROJECTED_WASTE';
 
@@ -37,6 +38,7 @@ export class StockAlertsService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly analytics: StockAnalyticsService,
+    @Optional() private readonly notifications?: NotificationsService,
   ) {}
 
   async list(organizationId: string, userId?: string) {
@@ -272,7 +274,18 @@ export class StockAlertsService {
               ? `${group.itemName}: dead stock`
               : `${group.itemName}: projected waste`;
       const description = group.messages.slice(0, 3).join(' • ');
-      await this.prisma.db.alert.upsert({
+      const existing = await this.prisma.db.alert.findUnique({
+        where: {
+          organizationId_itemId_type: {
+            organizationId,
+            itemId: group.itemId,
+            type,
+          },
+        },
+        select: { status: true },
+      });
+      const wasActive = existing?.status === 'UNRESOLVED';
+      const alert = await this.prisma.db.alert.upsert({
         where: {
           organizationId_itemId_type: {
             organizationId,
@@ -297,6 +310,17 @@ export class StockAlertsService {
           description,
         },
       });
+      // Push only when a condition transitions to active (new alert or a
+      // previously resolved one re-opening) — not on every sync.
+      if (!wasActive && this.notifications) {
+        this.notifications
+          .sendPushToOrganization(organizationId, {
+            title,
+            body: description,
+            url: '/inventory',
+          })
+          .catch(() => undefined);
+      }
       synced += 1;
     }
 

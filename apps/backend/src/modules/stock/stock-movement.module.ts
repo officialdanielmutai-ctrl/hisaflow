@@ -11,8 +11,10 @@ import { StockEnabledGuard } from './stock-enabled.guard';
 import { StockAccessService } from './stock-access.service';
 import { StockAlertsService } from './stock-alerts.service';
 import { StockMaintenanceService } from './stock-maintenance.service';
+import { NotificationsModule } from '../notifications/notifications.module';
 
 @Module({
+  imports: [NotificationsModule],
   controllers: [StockController, StockAvailabilityController],
   providers: [
     StockMovementService,
