@@ -4,6 +4,7 @@ import { StockLotsService } from './stock-lots.service';
 import { StockInvariantsService } from './stock-invariants.service';
 import { StockBackfillService } from './stock-backfill.service';
 import { PackLevelsService } from './pack-levels.service';
+import { StockAnalyticsService } from './stock-analytics.service';
 import { StockController } from './stock.controller';
 
 @Module({
@@ -14,6 +15,7 @@ import { StockController } from './stock.controller';
     StockInvariantsService,
     StockBackfillService,
     PackLevelsService,
+    StockAnalyticsService,
   ],
   exports: [
     StockMovementService,
@@ -21,6 +23,7 @@ import { StockController } from './stock.controller';
     StockInvariantsService,
     StockBackfillService,
     PackLevelsService,
+    StockAnalyticsService,
   ],
 })
 export class StockMovementModule {}

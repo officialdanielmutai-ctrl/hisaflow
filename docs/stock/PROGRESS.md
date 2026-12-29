@@ -15,7 +15,7 @@
 | 2 | Lots | ✅ Done | migration `20261229010000_add_stock_lots`: `StockTrackingMode`/`StockBatchStatus`, InventoryItem `trackingMode`/`baseUnit`/`allowSellExpired`/`leadTimeDays`, StockBatch expiry nullable + `quantityReceived`/`unitCost`/`supplierName`/`receiptTransactionId`/`status`/`note`, new `InventoryTransactionLot`. FEFO allocator for tracked `out` (expiry first, no-expiry last, then oldest; skips QUARANTINED/RECALLED/expired unless `allowSellExpired`; guarded decrement + link + weighted cost + DEPLETED). Tracked `in` creates a lot. `POST /stock/receive` receiving service (idempotent, tracked creates lot, untracked no lot), `GET /stock/invariants` (owner/manager), `GET /stock/backfill/preview` + `POST /stock/backfill` (owner): CHEMIST opening-lot backfill with dry run (keeps old batches, one UNTRACKED-OPENING lot for the difference, normalises quantityReceived, enables LOT_EXPIRY). Legacy chemist batch path skipped for tracked variants. 15 unit + 6 e2e tests |
 | 3 | Pack levels | ✅ Done | migration `20261229020000_add_pack_levels`: PackagingUnit `parentLevelId` (self relation), `unitsPerParent`, `canSell/canBuy/canCount`; legacy rows stay base levels (quantityPerUnit absolute). Pure helpers `computePackLevelBaseQuantities` (validates cycles / positive integer factors / missing parent) + `formatMixedQuantity`. `PackLevelsService` + `GET /stock/pack-levels/:variantId`, `POST /stock/pack-levels` (owner/manager; one base level per variant, duplicate names rejected), `GET /stock/pack-levels/barcode/:code`. `StockLotsService.receive` and `TransactionsService.create` accept `packLevelId`, convert entered count → base units, honour canBuy/canSell, store `enteredQuantity` + `enteredPackLevelId`; pack `sellingPrice` used per base unit when no tier price. 5 unit + e2e capsule→can→box scenario |
 | 4 | Products + receiving UX | ◐ In progress | `Product.brand` (migration `20261229030000_add_product_brand`, CreateProductDto, product create); ReceiveStockSheet now lot-aware: calls `POST /stock/receive`, pack level uses `packLevelId` (baseQuantity fallback quantityPerUnit), tracked variants collect lot / expiry (required for LOT_EXPIRY) / unit cost / supplier; frontend types extended (trackingMode, baseUnit, pack hierarchy fields, brand) + receiveStock helper. Remaining: add-variant/add-batch shortcuts, refreshed matching offers, brand edit UI, assistant tools on the new flows, merge tool (deferred F2) |
-| 5 | Analytics engine | ☐ Pending | velocity, days of cover, reorder point, sell-through, revenue share, ABC, movement class, projected waste, period comparison, permission-aware, estimated backfill |
+| 5 | Analytics engine | ◐ In progress (core service + endpoints done) | `StockAnalyticsService` + `GET /stock/analytics/products/:productId`, `/analytics/brands/:brand`, `/analytics/overview`. EAT day windows today/7d/30d/90d with previous equal period & change%; units sold from SALE ledger `quantityChange`, revenue from `netRevenue` snapshot, COGS from `costOfGoods`, gross profit/margin; velocity, days of cover, sell-through, reorder point, ABC (80/15/5 cumulative), movement class, revenue/gross-profit share, rank; `includesEstimated` flag; staff responses redact finance fields; org isolation. Remaining: projected waste, optional rollup, backfill of legacy estimated snapshots, page wiring |
 | 6 | Pages | ☐ Pending | inventory overview upgrade, `/inventory/[productId]`, brand page, lots/pack levels screens, empty states, theme + a11y |
 | 7 | Alerts and actions | ☐ Pending | near-expiry, low cover, dead stock, projected waste via alerts/push; write-off/quarantine/return; assistant questions |
 | 8 | Harden and release | ☐ Pending | load/soak, nightly invariant job, production dry-run, staged rollout, runbook |
@@ -226,3 +226,36 @@
   - Typecheck backend + frontend pass; migration applied to local `hf-pg-test`.
   - Remaining Layer 4: add-variant/add-batch shortcuts, matching offers,
     brand edit UI, assistant tools, merge deferred.
+
+- **2026-12-29 — Layer 5 slice 1 (analytics engine)**:
+  - New `StockAnalyticsService` (`modules/stock/stock-analytics.service.ts`)
+    with `GET /stock/analytics/products/:productId`,
+    `GET /stock/analytics/brands/:brand`, `GET /stock/analytics/overview` on
+    the existing stock controller (any authenticated member; finance fields
+    gated by `canViewFinance` resolved from membership permissions).
+  - EAT midnight boundaries (UTC+3) for today / 7 / 30 / 90-day windows, each
+    with the previous equal period and change% for units / revenue / gross
+    profit. Units = sum |quantityChange| on SALE; revenue = sum `netRevenue`;
+    COGS = sum `costOfGoods`; gross profit = revenue − COGS; margin%; average
+    daily sales = units / window days. `includesEstimated` true when any row
+    is estimated or has no revenue snapshot.
+  - Outlook: on-hand (Σ variant quantity), days of cover = onHand / (30-day
+    units ÷ 30) or null when no recent sales, sell-through %, reorder point =
+    30-day velocity × (leadTimeDays + 3 safety days), ABC by 90-day revenue
+    cumulative (A ≤80%, B next 15%, C rest), movement class from 30-day
+    velocity percentiles (+ DEAD when stock exists and no sales in 60 days),
+    revenue share and gross-profit share against org 30-day totals, ranked
+    position among org products.
+  - Staff responses are **redacted**: period objects omit revenue, COGS, gross
+    profit, margin and their change%; outlook omits share/rank/ABC/margin.
+    Overview exposes `includeFinance` and only includes `revenue7d` when true.
+  - `test/stock-analytics.e2e-spec.ts` **4/4** golden dataset: today 2 units /
+    revenue 200 / GP 100 / margin 50 / avgDaily 2; 7d 6 units / 600 / COGS 300
+    + includesEstimated; 30d 12 units / 1200, previous 800 → +50%; 90d 20 /
+    2000, previous 1000 → +100%; outlook onHand 100, daysOfCover 250,
+    sellThrough 10.71, reorderPoint 2.4, rank 1, ABC A, revenueSharePct 100;
+    STAFF sees units/cover only (no finance keys); brand rollup; overview;
+    foreign org → 404.
+  - Still open in Layer 5: projected waste, optional daily rollup table,
+    backfilling estimated snapshots on legacy rows, slow-query check; and
+    Layer 6 page wiring (dedicated product/brand pages).

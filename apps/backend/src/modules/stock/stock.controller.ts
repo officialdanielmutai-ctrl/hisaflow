@@ -10,6 +10,7 @@ import { StockBackfillService } from './stock-backfill.service';
 import { ReceiveStockDto } from './dto/stock.dto';
 import { CreatePackLevelDto } from './dto/pack-level.dto';
 import { PackLevelsService } from './pack-levels.service';
+import { StockAnalyticsService } from './stock-analytics.service';
 
 @UseGuards(ClerkAuthGuard, RolesGuard)
 @Controller('stock')
@@ -19,7 +20,34 @@ export class StockController {
     private readonly stockInvariants: StockInvariantsService,
     private readonly stockBackfill: StockBackfillService,
     private readonly packLevels: PackLevelsService,
+    private readonly stockAnalytics: StockAnalyticsService,
   ) {}
+
+  @Get('analytics/overview')
+  analyticsOverview(
+    @OrgContext() orgId: string,
+    @CurrentUser() user: { id?: string },
+  ) {
+    return this.stockAnalytics.overview(orgId, user?.id);
+  }
+
+  @Get('analytics/products/:productId')
+  productAnalytics(
+    @Param('productId') productId: string,
+    @OrgContext() orgId: string,
+    @CurrentUser() user: { id?: string },
+  ) {
+    return this.stockAnalytics.productPerformance(orgId, productId, user?.id);
+  }
+
+  @Get('analytics/brands/:brand')
+  brandAnalytics(
+    @Param('brand') brand: string,
+    @OrgContext() orgId: string,
+    @CurrentUser() user: { id?: string },
+  ) {
+    return this.stockAnalytics.brandPerformance(orgId, brand, user?.id);
+  }
 
   @Get('pack-levels/:variantId')
   listPackLevels(
