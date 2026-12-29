@@ -12,7 +12,7 @@
 |---|---|---|---|
 | 0 | Audit and decisions | ✅ Done | `DECISIONS.md` (write-path inventory, answers to the 6 decisions), `FOUND_ISSUES.md`, baseline recorded |
 | 1 | Safe movements | ✅ Done | `StockMovementService` (row lock `FOR UPDATE`, guarded out, set delta, idempotent replay, `itemUpdates`), migration `20261229000000_stock_movement_safe` with snapshot columns + `client_request_id` unique/org. Every production quantity writer routes through it: `transactions.create` (standard + composite), `inventory.updateVariant` / restock / creation paths (`create` variants, `addVariant`), `table-orders.closeOrder`, `bookings.addConsumption`, `equipment.issue`, `stock-batches.create`. New `stock-movement.service.spec` 8 tests; `stock-movement.e2e-spec` 4 tests (50 parallel sales → exactly 10, replay, snapshots immutable, guard) |
-| 2 | Lots | ☐ Pending | extend StockBatch, transaction-lot link, trackingMode, FEFO for all verticals, expiry statuses, invariant checker, backfill + dry run, chemist path on shared allocator |
+| 2 | Lots | ◐ In progress (schema + allocator + expiry done) | migration `20261229010000_add_stock_lots`: `StockTrackingMode`/`StockBatchStatus`, InventoryItem `trackingMode`/`baseUnit`/`allowSellExpired`/`leadTimeDays`, StockBatch expiry nullable + `quantityReceived`/`unitCost`/`supplierName`/`receiptTransactionId`/`status`/`note`, new `InventoryTransactionLot`. `StockMovementService` now allocates FEFO for tracked `out` (expiry first, no-expiry last, then oldest; skips QUARANTINED/RECALLED/expired unless `allowSellExpired`; guarded lot decrement + link + weighted cost); tracked `in` requires `receivedLot` (creates lot + link; LOT_EXPIRY requires expiry); direct `set` refused. Legacy chemist batch path skipped for tracked variants. Remaining: receiving service/API, invariant checker, backfill/dry-run, lot expiry status job |
 | 3 | Pack levels | ☐ Pending | PackagingUnit hierarchy, conversion helpers, sell/receive/count in any level, per-level barcode, mixed-unit display, migrate legacy packaging |
 | 4 | Products + receiving UX | ☐ Pending | new receive-stock flow, add variant/batch, Product.brand, matching improvements, assistant tools updated (merge tool deferred F2) |
 | 5 | Analytics engine | ☐ Pending | velocity, days of cover, reorder point, sell-through, revenue share, ABC, movement class, projected waste, period comparison, permission-aware, estimated backfill |
@@ -116,3 +116,32 @@
     **570/570** · admin 12/12 ✅ · backend unit **1086/1087** (only pre-existing
     `gateway-config.spec.ts:87`) · backend e2e **68/68** (6 suites incl. new
     stock-movement 4) · `pnpm build` 5/5 ✅.
+
+- **2026-12-29 — Layer 2 slice 1 (schema + FEFO allocator + expiry)**:
+  - Additive migration `20261229010000_add_stock_lots` (rollback = drop the
+    new table / enum types and new nullable/defaulted columns). Prisma client
+    regenerated. Nullable `StockBatch.expiryDate` required null-safe fixes in
+    `alerts.service` (EXPIRY_RISK) and `chemist-assistant-tools`; legacy
+    chemist batch deduction now only runs when `trackingMode === NONE`.
+  - `StockMovementService` lock query also reads `tracking_mode` +
+    `allow_sell_expired`. Tracked variants: `out` allocates FEFO across ACTIVE
+    lots (expiry earliest first, null expiry last, then receivedAt oldest),
+    skips QUARANTINED/RECALLED; expired lots skipped unless `allowSellExpired`
+    (no eligible lot → `Cannot sell expired stock — write it off instead`);
+    per-lot guarded `updateMany` decrement + `InventoryTransactionLot` link +
+    `DEPLETED` status at zero; ledger gets weighted `unitCost` and
+    `costOfGoods` (e.g. 100@40 + 50@50 → 43.33, 6500). Tracked `in` requires
+    `receivedLot` (creates ACTIVE lot with `quantityReceived`, `unitCost`,
+    supplier, note, `receiptTransactionId`, plus link; LOT_EXPIRY requires an
+    expiry date); tracked `set` refused.
+  - Unit: stock-movement spec **15/15** (added: FEFO cost split, expired
+    blocked, allowSellExpired, quarantined skipped, receive lot+link, expiry
+    required / lot details required, set refused); transactions spec 12/12.
+  - New `test/stock-lots.e2e-spec.ts` **3/3** on real Postgres: receive
+    100 @40 (Jan) + 100 @50 (Feb), sell 150 → Jan → 0/DEPLETED, Feb → 50,
+    ledger qty 200→50, unitCost 43.33, costOfGoods 6500, two lot links 100+50,
+    sum of lots == item quantity; expired lot sale → 400 and untouched; missing
+    expiry on LOT_EXPIRY receipt rejected. Local DB migrated with explicit
+    local `DATABASE_URL`/`DIRECT_URL`.
+  - Not yet: receiving service/API, invariant checker, backfill + dry run,
+    expiry status job. Full gates after the receiving/backfill pieces.

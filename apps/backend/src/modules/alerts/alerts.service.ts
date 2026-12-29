@@ -431,8 +431,9 @@ export class AlertsService {
 
     for (const [itemId, batches] of byItem) {
       const nearest = batches[0];
+      const nearestExpiry = nearest.expiryDate!;
       const daysLeft = Math.ceil(
-        (nearest.expiryDate.getTime() - now.getTime()) / (1000 * 60 * 60 * 24),
+        (nearestExpiry.getTime() - now.getTime()) / (1000 * 60 * 60 * 24),
       );
       const severity =
         daysLeft <= 30
@@ -447,7 +448,7 @@ export class AlertsService {
         type: AlertType.EXPIRY_RISK,
         severity,
         title: `${nearest.inventoryItem.name} expiring in ${daysLeft} day${daysLeft === 1 ? '' : 's'}`,
-        description: `Batch ${nearest.batchNumber} of ${nearest.inventoryItem.name} (qty: ${nearest.quantity} ${nearest.inventoryItem.unit}) expires on ${nearest.expiryDate.toLocaleDateString()}. Dispense FIFO to minimise write-off risk.`,
+        description: `Batch ${nearest.batchNumber} of ${nearest.inventoryItem.name} (qty: ${nearest.quantity} ${nearest.inventoryItem.unit}) expires on ${nearestExpiry.toLocaleDateString()}. Dispense FIFO to minimise write-off risk.`,
       });
     }
   }

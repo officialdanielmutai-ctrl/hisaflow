@@ -143,7 +143,7 @@ export class ChemistAssistantToolsService implements AssistantToolProvider {
             batchNumber: batch.batchNumber,
             quantity: Number(batch.quantity),
             expiryDate: batch.expiryDate,
-            expired: batch.expiryDate.getTime() < now,
+            expired: batch.expiryDate ? batch.expiryDate.getTime() < now : false,
           })),
         };
       },
@@ -313,7 +313,7 @@ export class ChemistAssistantToolsService implements AssistantToolProvider {
           args: { batchId: batch.id, reason },
           summary: `Write off ${quantity} ${item.unit} of ${item.name} (batch ${
             batch.batchNumber
-          }, expires ${dayLabel(batch.expiryDate)})`,
+          }, expires ${batch.expiryDate ? dayLabel(batch.expiryDate) : 'never'})`,
           diff: {
             [item.name]: {
               before,

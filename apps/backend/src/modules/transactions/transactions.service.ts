@@ -204,8 +204,9 @@ export class TransactionsService {
     // a sale the item ledger says is possible: deduct the batches that exist
     // FIFO and let the remainder come from the untracked item quantity.
     const isChemist = product.organization.businessType === 'CHEMIST';
+    const isTrackedVariant = (product.trackingMode ?? 'NONE') !== 'NONE';
     const batchPlan: Array<{ id: string; quantity: number }> = [];
-    if (isChemist && isDeduction) {
+    if (isChemist && isDeduction && !isTrackedVariant) {
       const batches = await this.prisma.db.stockBatch.findMany({
         where: { organizationId, inventoryItemId: dto.itemId, quantity: { gt: 0 } },
         orderBy: { expiryDate: 'asc' },

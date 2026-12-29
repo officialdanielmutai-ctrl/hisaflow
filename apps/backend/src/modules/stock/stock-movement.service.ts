@@ -35,6 +35,18 @@ export interface StockMovementInput {
   itemUpdates?: Record<string, unknown>;
   /** Optional context-rich message used when the out guard trips. */
   insufficientStockMessage?: string;
+  /**
+   * Layer 2: receiving a lot-tracked variant must say which lot arrived.
+   * The movement creates the lot (ACTIVE) and links it to its ledger row.
+   */
+  receivedLot?: {
+    batchNumber?: string | null;
+    expiryDate?: string | Date | null;
+    unitCost?: number | null;
+    supplierName?: string | null;
+    note?: string | null;
+    receivedAt?: string | Date | null;
+  };
   /** Extra ledger columns (tax snapshot, booking, subscriber, workOrder …). */
   extra?: Record<string, unknown>;
 }
@@ -115,8 +127,16 @@ export class StockMovementService {
     }
 
     // Lock the variant row so a read-modify-write cannot race another writer.
-    const locked = await db.$queryRaw<Array<{ quantity: unknown }>>`
-      SELECT quantity FROM inventory_items
+    const locked = await db.$queryRaw<
+      Array<{
+        quantity: unknown;
+        trackingMode?: string | null;
+        allowSellExpired?: boolean | null;
+      }>
+    >`
+      SELECT quantity, tracking_mode::text AS "trackingMode",
+             allow_sell_expired AS "allowSellExpired"
+      FROM inventory_items
       WHERE id = ${input.itemId} AND organization_id = ${input.organizationId}
       FOR UPDATE
     `;
@@ -149,6 +169,110 @@ export class StockMovementService {
     }
     const change = round3(after - before);
 
+    const trackingMode = locked[0].trackingMode ?? 'NONE';
+    const isTracked = trackingMode !== 'NONE';
+    const allowSellExpired = locked[0].allowSellExpired === true;
+    const lotAllocations: Array<{
+      lotId: string;
+      quantity: number;
+      unitCost: number;
+      previous: number;
+    }> = [];
+    let receivedLotPlan: {
+      batchNumber: string;
+      expiryDate: Date | null;
+      unitCost: number | null;
+      supplierName: string | null;
+      note: string | null;
+      receivedAt: Date;
+    } | null = null;
+    let ledgerUnitCost = input.unitCost;
+    let ledgerCostOfGoods = input.costOfGoods;
+
+    if (isTracked && input.direction === 'out') {
+      // FEFO for every vertical: expiry first (earliest expiry, no-expiry
+      // last), then oldest received. Skip QUARANTINED/RECALLED, and expired
+      // lots unless the variant explicitly allows selling expired stock.
+      const now = new Date();
+      const lots = await db.stockBatch.findMany({
+        where: {
+          organizationId: input.organizationId,
+          inventoryItemId: input.itemId,
+          quantity: { gt: 0 },
+        },
+        orderBy: [{ expiryDate: { sort: 'asc', nulls: 'last' } }, { receivedAt: 'asc' }],
+      });
+      let remaining = quantity;
+      let sawExpired = false;
+      for (const lot of lots) {
+        if (remaining <= 0) break;
+        if (String(lot.status) !== 'ACTIVE') continue;
+        const expired = lot.expiryDate
+          ? new Date(lot.expiryDate).getTime() < now.getTime()
+          : false;
+        if (expired) {
+          sawExpired = true;
+          if (!allowSellExpired) continue;
+        }
+        const lotQuantity = round3(Number(lot.quantity));
+        const take = Math.min(lotQuantity, remaining);
+        if (take <= 0) continue;
+        lotAllocations.push({
+          lotId: lot.id,
+          quantity: take,
+          unitCost: Number(lot.unitCost ?? lot.costPrice ?? 0),
+          previous: lotQuantity,
+        });
+        remaining = round3(remaining - take);
+      }
+      if (remaining > 0) {
+        if (sawExpired && !allowSellExpired && lotAllocations.length === 0) {
+          throw new BadRequestException(
+            'Cannot sell expired stock — write it off instead',
+          );
+        }
+        throw new BadRequestException(
+          input.insufficientStockMessage ?? 'Insufficient stock',
+        );
+      }
+      const totalLotCost = lotAllocations.reduce(
+        (sum, allocation) => sum + allocation.quantity * allocation.unitCost,
+        0,
+      );
+      ledgerUnitCost = Math.round((totalLotCost / quantity) * 100) / 100;
+      ledgerCostOfGoods = Math.round(totalLotCost * 100) / 100;
+    } else if (isTracked && input.direction === 'in') {
+      const received = input.receivedLot;
+      if (!received) {
+        throw new BadRequestException(
+          'Lot details are required for a lot-tracked variant',
+        );
+      }
+      const expiryDate = received.expiryDate
+        ? new Date(received.expiryDate)
+        : null;
+      if (expiryDate && Number.isNaN(expiryDate.getTime())) {
+        throw new BadRequestException('Invalid expiry date');
+      }
+      if (trackingMode === 'LOT_EXPIRY' && !expiryDate) {
+        throw new BadRequestException('Expiry date is required for this variant');
+      }
+      const unitCost = received.unitCost ?? input.unitCost ?? null;
+      receivedLotPlan = {
+        batchNumber: received.batchNumber?.trim() || `LOT-${Date.now()}`,
+        expiryDate,
+        unitCost,
+        supplierName: received.supplierName ?? null,
+        note: received.note ?? null,
+        receivedAt: received.receivedAt ? new Date(received.receivedAt) : new Date(),
+      };
+      if (unitCost !== null) ledgerUnitCost = unitCost;
+    } else if (isTracked && input.direction === 'set') {
+      throw new BadRequestException(
+        'Lot-tracked variants cannot be set directly — receive or write off stock instead',
+      );
+    }
+
     await db.inventoryItem.update({
       where: { id: input.itemId },
       data: { ...(input.itemUpdates ?? {}), quantity: after },
@@ -176,14 +300,81 @@ export class StockMovementService {
       data.enteredPackLevelId = input.enteredPackLevelId;
     }
     if (input.unitPrice !== undefined) data.unitPrice = input.unitPrice;
-    if (input.unitCost !== undefined) data.unitCost = input.unitCost;
+    if (ledgerUnitCost !== undefined && ledgerUnitCost !== null) {
+      data.unitCost = ledgerUnitCost;
+    }
     if (input.netRevenue !== undefined) data.netRevenue = input.netRevenue;
-    if (input.costOfGoods !== undefined) data.costOfGoods = input.costOfGoods;
+    if (ledgerCostOfGoods !== undefined && ledgerCostOfGoods !== null) {
+      data.costOfGoods = ledgerCostOfGoods;
+    }
     if (input.isEstimated !== undefined) data.isEstimated = input.isEstimated;
 
     const transaction = await db.inventoryTransaction.create({
       data: data as Prisma.InventoryTransactionUncheckedCreateInput,
     });
+
+    if (receivedLotPlan) {
+      const lot = await db.stockBatch.create({
+        data: {
+          organizationId: input.organizationId,
+          inventoryItemId: input.itemId,
+          batchNumber: receivedLotPlan.batchNumber,
+          expiryDate: receivedLotPlan.expiryDate,
+          quantity,
+          quantityReceived: quantity,
+          unitCost: receivedLotPlan.unitCost,
+          costPrice: receivedLotPlan.unitCost,
+          supplierName: receivedLotPlan.supplierName,
+          note: receivedLotPlan.note,
+          receivedAt: receivedLotPlan.receivedAt,
+          receiptTransactionId: transaction.id,
+          status: 'ACTIVE',
+        },
+      });
+      await db.inventoryTransactionLot.create({
+        data: {
+          organizationId: input.organizationId,
+          transactionId: transaction.id,
+          lotId: lot.id,
+          inventoryItemId: input.itemId,
+          quantity,
+          unitCost: receivedLotPlan.unitCost,
+        },
+      });
+    }
+
+    for (const allocation of lotAllocations) {
+      const updated = await db.stockBatch.updateMany({
+        where: {
+          id: allocation.lotId,
+          organizationId: input.organizationId,
+          quantity: { gte: allocation.quantity },
+        },
+        data: { quantity: { decrement: allocation.quantity } },
+      });
+      if (!updated || updated.count === 0) {
+        throw new BadRequestException(
+          'Lot stock changed during allocation — please retry',
+        );
+      }
+      await db.inventoryTransactionLot.create({
+        data: {
+          organizationId: input.organizationId,
+          transactionId: transaction.id,
+          lotId: allocation.lotId,
+          inventoryItemId: input.itemId,
+          quantity: allocation.quantity,
+          unitCost: allocation.unitCost,
+        },
+      });
+      if (round3(allocation.previous - allocation.quantity) <= 0) {
+        await db.stockBatch.update({
+          where: { id: allocation.lotId },
+          data: { status: 'DEPLETED' },
+        });
+      }
+    }
+
     return {
       transaction,
       quantityBefore: before,
