@@ -3,12 +3,14 @@ import {
   ConflictException,
   Injectable,
   NotFoundException,
+  Optional,
 } from '@nestjs/common';
 import { PrismaService } from '../../infrastructure/prisma.service';
 import { CreateProductDto } from './dto/create-product.dto';
 import { UpdateProductDto, UpdateVariantDto } from './dto/update-product.dto';
 import { StockStatus, CatalogSource, TransactionType } from '@prisma/client';
 import { matchInventoryProduct } from './inventory-matching';
+import { StockMovementService } from '../stock/stock-movement.service';
 
 /**
  * How long a barcode that both external providers missed is remembered before
@@ -24,7 +26,10 @@ const MISSING_BARCODE_MAX = 1000;
 export class InventoryService {
   private readonly missingBarcodes = new Map<string, number>();
 
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    @Optional() private readonly stockMovement?: StockMovementService,
+  ) {}
 
   async findAll(organizationId: string) {
     return this.prisma.db.product.findMany({
@@ -367,33 +372,38 @@ export class InventoryService {
                 ? StockStatus.LOW
                 : StockStatus.OUT_OF_STOCK;
 
-          await this.prisma.db.inventoryItem.update({
-            where: { id: existingVariant.id },
-            data: {
-              quantity: newQty,
-              reorderThreshold,
-              status,
-              ...(v.costPrice !== undefined && { costPrice: v.costPrice }),
-              ...(v.sellingPrice !== undefined && { sellingPrice: v.sellingPrice }),
-              ...(v.barcode && !existingVariant.barcode && { barcode: v.barcode }),
-              ...(v.expiryDate && { expiryDate: this.parseExpiryDate(v.expiryDate) }),
-              ...(v.batchNumber && { batchNumber: v.batchNumber }),
-            },
-          });
+          const restockItemData = {
+            reorderThreshold,
+            status,
+            ...(v.costPrice !== undefined && { costPrice: v.costPrice }),
+            ...(v.sellingPrice !== undefined && { sellingPrice: v.sellingPrice }),
+            ...(v.barcode && !existingVariant.barcode && { barcode: v.barcode }),
+            ...(v.expiryDate && { expiryDate: this.parseExpiryDate(v.expiryDate) }),
+            ...(v.batchNumber && { batchNumber: v.batchNumber }),
+          };
 
           // If stock was added, log an inventory transaction so ledger matches
           if (addedQty > 0) {
-            await this.prisma.db.inventoryTransaction.create({
-              data: {
-                organizationId,
-                itemId: existingVariant.id,
-                type: TransactionType.ADJUSTMENT,
-                quantityBefore: beforeQty,
-                quantityChange: addedQty,
-                quantityAfter: newQty,
-                reason: 'Stock restock via inventory entry',
-                source: 'manual',
-              },
+            const stockMovement = this.stockMovement;
+            if (!stockMovement) {
+              throw new Error('StockMovementService is not available');
+            }
+            await stockMovement.move({
+              organizationId,
+              itemId: existingVariant.id,
+              type: TransactionType.ADJUSTMENT,
+              direction: 'in',
+              quantity: addedQty,
+              reason: 'Stock restock via inventory entry',
+              source: 'manual',
+              itemUpdates: restockItemData,
+              isEstimated: false,
+              enteredQuantity: addedQty,
+            });
+          } else {
+            await this.prisma.db.inventoryItem.update({
+              where: { id: existingVariant.id },
+              data: restockItemData,
             });
           }
 
@@ -703,62 +713,65 @@ export class InventoryService {
     const status: StockStatus =
       newQty > newThreshold ? StockStatus.HEALTHY : newQty > 0 ? StockStatus.LOW : StockStatus.OUT_OF_STOCK;
 
-    const updateOperation = this.prisma.db.inventoryItem.update({
-      where: { id: variantId },
-      data: {
-        name: dto.name,
-        unit: dto.unit,
-        measureValue: dto.measureValue,
-        measureUnit: dto.measureUnit,
-        quantity: dto.quantity,
-        reorderThreshold: dto.reorderThreshold,
-        costPrice: dto.costPrice,
-        sellingPrice: dto.sellingPrice,
-        barcode: dto.barcode,
-        expiryDate: dto.expiryDate === undefined ? undefined : this.parseExpiryDate(dto.expiryDate),
-        batchNumber: dto.batchNumber,
-        taxCategoryId: dto.taxCategoryId,
-        itemClassificationCode: dto.itemClassificationCode,
-        packagingUnitCode: dto.packagingUnitCode,
-        quantityUnitCode: dto.quantityUnitCode,
-        originCountry: dto.originCountry,
-        productType: dto.productType,
-        status,
-        ...(dto.packaging && {
-          packaging: {
-            deleteMany: {},
-            create: dto.packaging,
-          },
-        }),
-      },
-      include: { packaging: true },
-    });
-
-    // A quantity edit is a stock movement, not a metadata edit. Write the
-    // before/change/after row in the same transaction so the ledger and the
-    // projection can never disagree (checklist C11/DK8).
-    if (newQty === beforeQty) {
-      return updateOperation;
-    }
-
-    const [updated] = await this.prisma.db.$transaction([
-      updateOperation,
-      this.prisma.db.inventoryTransaction.create({
-        data: {
-          organizationId,
-          itemId: variantId,
-          type: TransactionType.ADJUSTMENT,
-          quantityBefore: beforeQty,
-          quantityChange: newQty - beforeQty,
-          quantityAfter: newQty,
-          reason: 'Stock correction via item edit',
-          actorId: actorId ?? null,
-          source: 'manual',
+    const itemData: Record<string, unknown> = {
+      name: dto.name,
+      unit: dto.unit,
+      measureValue: dto.measureValue,
+      measureUnit: dto.measureUnit,
+      reorderThreshold: dto.reorderThreshold,
+      costPrice: dto.costPrice,
+      sellingPrice: dto.sellingPrice,
+      barcode: dto.barcode,
+      expiryDate: dto.expiryDate === undefined ? undefined : this.parseExpiryDate(dto.expiryDate),
+      batchNumber: dto.batchNumber,
+      taxCategoryId: dto.taxCategoryId,
+      itemClassificationCode: dto.itemClassificationCode,
+      packagingUnitCode: dto.packagingUnitCode,
+      quantityUnitCode: dto.quantityUnitCode,
+      originCountry: dto.originCountry,
+      productType: dto.productType,
+      status,
+      ...(dto.packaging && {
+        packaging: {
+          deleteMany: {},
+          create: dto.packaging,
         },
       }),
-    ]);
+    };
 
-    return updated;
+    // A quantity edit is a stock movement, not a metadata edit. The movement
+    // service locks the row and writes the ledger row in the same transaction
+    // so the ledger and the projection can never disagree.
+    if (dto.quantity === undefined || newQty === beforeQty) {
+      return this.prisma.db.inventoryItem.update({
+        where: { id: variantId },
+        data: itemData,
+        include: { packaging: true },
+      });
+    }
+
+    const stockMovement = this.stockMovement;
+    if (!stockMovement) {
+      throw new Error('StockMovementService is not available');
+    }
+    await stockMovement.move({
+      organizationId,
+      itemId: variantId,
+      type: TransactionType.ADJUSTMENT,
+      direction: 'set',
+      quantity: newQty,
+      reason: 'Stock correction via item edit',
+      actorId: actorId ?? null,
+      source: 'manual',
+      itemUpdates: itemData,
+      enteredQuantity: newQty,
+      isEstimated: false,
+    });
+
+    return this.prisma.db.inventoryItem.findFirst({
+      where: { id: variantId, organizationId },
+      include: { packaging: true },
+    });
   }
 
   async addPackagingOption(

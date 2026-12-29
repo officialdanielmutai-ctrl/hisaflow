@@ -5,6 +5,8 @@ import { AlertsService } from '../alerts/alerts.service';
 import { CreditService } from '../finance/credit.service';
 import { TaxResolutionService } from '../tax/tax-resolution.service';
 import { KraLiteStatus } from '@prisma/client';
+import { TransactionType } from '@prisma/client';
+import { StockMovementService } from '../stock/stock-movement.service';
 
 export interface TransactionWithItem {
   id: string;
@@ -26,6 +28,7 @@ export class TransactionsService {
     private readonly alertsService: AlertsService,
     private readonly creditService: CreditService,
     @Optional() private readonly taxResolution?: TaxResolutionService,
+    @Optional() private readonly stockMovement?: StockMovementService,
   ) {}
 
   private async resolveSaleTaxSnapshot(
@@ -96,13 +99,6 @@ export class TransactionsService {
     const isDeduction =
       dto.type === TransactionTypeDto.SALE ||
       dto.type === TransactionTypeDto.WASTAGE;
-    const newQty = isDeduction
-      ? currentQty - dto.quantity
-      : currentQty + dto.quantity;
-
-    if (newQty < 0) {
-      throw new BadRequestException('Insufficient stock');
-    }
 
     // Determine tiered selling price if applicable
     let appliedTierPrice: number | null = null;
@@ -113,48 +109,15 @@ export class TransactionsService {
       }
     }
 
+    const stockMovement = this.stockMovement;
+    if (!stockMovement) {
+      throw new Error('StockMovementService is not available');
+    }
+
     // Handle Restaurant composite deduction
     const isRestaurant = product.organization.businessType === 'RESTAURANT';
     if (isRestaurant && product.isComposite && isDeduction) {
-      const txs: any[] = [];
       const ingredientNames: string[] = [];
-      
-      for (const recipeLine of product.recipeLines) {
-        const qtyToDeduct = Number(recipeLine.quantityUsed) * dto.quantity;
-        const ingredient = recipeLine.ingredient;
-        const ingCurrentQty = Number(ingredient.quantity);
-        const ingNewQty = ingCurrentQty - qtyToDeduct;
-
-        if (ingNewQty < 0) {
-          throw new BadRequestException(`Insufficient stock for ingredient: ${ingredient.name}`);
-        }
-
-        ingredientNames.push(`${qtyToDeduct} ${ingredient.unit} of ${ingredient.name}`);
-
-        txs.push(
-          this.prisma.db.inventoryItem.update({
-            where: { id: ingredient.id },
-            data: { quantity: ingNewQty },
-          }),
-          this.prisma.db.inventoryTransaction.create({
-            data: {
-              organizationId,
-              itemId: ingredient.id,
-              type: dto.type,
-              quantityBefore: ingCurrentQty,
-              quantityChange: -qtyToDeduct,
-              quantityAfter: ingNewQty,
-              reason: `Used in ${dto.quantity} x ${product.name}`,
-              actorId: actorContext?.actorId ?? null,
-              source: 'manual',
-              metadata: dto.metadata ?? undefined,
-            },
-          })
-        );
-      }
-
-      await this.prisma.db.$transaction(txs);
-      
       const sellingPrice = appliedTierPrice ?? Number(product.sellingPrice ?? 0);
       const amountTotal = sellingPrice > 0 ? sellingPrice * dto.quantity : 0;
       const taxSnapshot = await this.resolveSaleTaxSnapshot(
@@ -163,28 +126,61 @@ export class TransactionsService {
         dto,
         sellingPrice,
       );
+      let compositeCost = 0;
 
-      const txRecord = await this.prisma.db.inventoryTransaction.create({
-        data: {
-          organizationId,
-          itemId: dto.itemId,
-          type: dto.type,
-          quantityBefore: currentQty,
-          quantityChange: 0, 
-          quantityAfter: currentQty,
-          reason: dto.note ?? `Sold composite: deducted ${ingredientNames.join(', ')}`,
-          actorId: actorContext?.actorId ?? null,
-          source: dto.isCredit ? 'credit' : 'manual',
-          clientName: dto.clientName ?? null,
-          metadata: {
-            ...dto.metadata,
-            appliedTierPrice,
-            compositeQuantity: dto.quantity,
+      const txRecord = await this.prisma.db.$transaction(async (tx) => {
+        for (const recipeLine of product.recipeLines) {
+          const qtyToDeduct = Number(recipeLine.quantityUsed) * dto.quantity;
+          const ingredient = recipeLine.ingredient;
+          ingredientNames.push(`${qtyToDeduct} ${ingredient.unit} of ${ingredient.name}`);
+          compositeCost += Number(ingredient.costPrice ?? 0) * qtyToDeduct;
+
+          await stockMovement.move(
+            {
+              organizationId,
+              itemId: ingredient.id,
+              type: dto.type as unknown as TransactionType,
+              direction: 'out',
+              quantity: qtyToDeduct,
+              reason: `Used in ${dto.quantity} x ${product.name}`,
+              actorId: actorContext?.actorId ?? null,
+              source: 'manual',
+              metadata: dto.metadata ?? undefined,
+              unitCost: Number(ingredient.costPrice ?? 0),
+              isEstimated: false,
+            },
+            tx,
+          );
+        }
+
+        return tx.inventoryTransaction.create({
+          data: {
+            organizationId,
+            itemId: dto.itemId,
+            type: dto.type,
+            quantityBefore: currentQty,
+            quantityChange: 0,
+            quantityAfter: currentQty,
+            reason: dto.note ?? `Sold composite: deducted ${ingredientNames.join(', ')}`,
+            actorId: actorContext?.actorId ?? null,
+            source: dto.isCredit ? 'credit' : 'manual',
+            clientName: dto.clientName ?? null,
+            metadata: {
+              ...dto.metadata,
+              appliedTierPrice,
+              compositeQuantity: dto.quantity,
+              unitPrice: sellingPrice,
+              amountTotal,
+            },
             unitPrice: sellingPrice,
-            amountTotal,
+            unitCost: dto.quantity > 0 ? compositeCost / dto.quantity : null,
+            netRevenue: Number((taxSnapshot as { netAmount?: unknown }).netAmount ?? amountTotal),
+            costOfGoods: compositeCost,
+            enteredQuantity: dto.quantity,
+            isEstimated: false,
+            ...taxSnapshot,
           },
-          ...taxSnapshot,
-        },
+        });
       });
 
       if (dto.isCredit && dto.type === TransactionTypeDto.SALE) {
@@ -208,7 +204,7 @@ export class TransactionsService {
     // a sale the item ledger says is possible: deduct the batches that exist
     // FIFO and let the remainder come from the untracked item quantity.
     const isChemist = product.organization.businessType === 'CHEMIST';
-    const batchTxs: any[] = [];
+    const batchPlan: Array<{ id: string; quantity: number }> = [];
     if (isChemist && isDeduction) {
       const batches = await this.prisma.db.stockBatch.findMany({
         where: { organizationId, inventoryItemId: dto.itemId, quantity: { gt: 0 } },
@@ -225,12 +221,10 @@ export class TransactionsService {
         
         batchDeductions.push(`${deductFromBatch} from batch ${batch.batchNumber}`);
 
-        batchTxs.push(
-          this.prisma.db.stockBatch.update({
-            where: { id: batch.id },
-            data: { quantity: batchQty - deductFromBatch },
-          })
-        );
+        batchPlan.push({
+          id: batch.id,
+          quantity: batchQty - deductFromBatch,
+        });
         remainingToDeduct -= deductFromBatch;
       }
 
@@ -253,33 +247,56 @@ export class TransactionsService {
       standardUnitPrice,
     );
 
-    const txRecordData = {
-      organizationId,
-      itemId: dto.itemId,
-      type: dto.type,
-      quantityBefore: currentQty,
-      quantityChange: isDeduction ? -dto.quantity : dto.quantity,
-      quantityAfter: newQty,
-      reason: dto.note ?? null,
-      actorId: actorContext?.actorId ?? null,
-      source: dto.isCredit ? 'credit' : 'manual',
-      clientName: dto.clientName ?? null,
-      metadata: appliedTierPrice ? { ...dto.metadata, appliedTierPrice } : (dto.metadata ?? undefined),
-      ...standardTaxSnapshot,
-    };
+    const isSale = dto.type === TransactionTypeDto.SALE;
+    const amountTotal = standardUnitPrice > 0 ? standardUnitPrice * dto.quantity : 0;
+    const netRevenue = isSale
+      ? Number((standardTaxSnapshot as { netAmount?: unknown }).netAmount ?? amountTotal)
+      : undefined;
+    const unitCostValue = Number(product.costPrice ?? 0);
 
-    const [, txRecord] = await this.prisma.db.$transaction([
-      this.prisma.db.inventoryItem.update({
-        where: { id: dto.itemId },
-        data: { quantity: newQty },
-      }),
-      this.prisma.db.inventoryTransaction.create({ data: txRecordData }),
-      ...batchTxs
-    ]);
+    const movement = await this.prisma.db.$transaction(async (tx) => {
+      for (const batch of batchPlan) {
+        await tx.stockBatch.update({
+          where: { id: batch.id },
+          data: { quantity: batch.quantity },
+        });
+      }
+      return stockMovement.move(
+        {
+          organizationId,
+          itemId: dto.itemId,
+          type: dto.type as unknown as TransactionType,
+          direction: isDeduction ? 'out' : 'in',
+          quantity: dto.quantity,
+          reason: dto.note ?? null,
+          actorId: actorContext?.actorId ?? null,
+          source: dto.isCredit ? 'credit' : 'manual',
+          clientName: dto.clientName ?? null,
+          metadata: appliedTierPrice
+            ? { ...dto.metadata, appliedTierPrice }
+            : (dto.metadata ?? undefined),
+          clientRequestId: dto.clientRequestId ?? null,
+          enteredQuantity: dto.quantity,
+          unitPrice: isSale ? standardUnitPrice : undefined,
+          unitCost: unitCostValue,
+          netRevenue,
+          costOfGoods: isSale
+            ? Math.round(unitCostValue * dto.quantity * 100) / 100
+            : undefined,
+          isEstimated: false,
+          extra: standardTaxSnapshot as Record<string, unknown>,
+        },
+        tx,
+      );
+    });
+    const txRecord = movement.transaction;
+
+    if (movement.replayed) {
+      // A retried request: the first movement already ran all side effects.
+      return { success: true, newQuantity: movement.newQuantity };
+    }
 
     if (dto.isCredit && dto.type === TransactionTypeDto.SALE) {
-      const sellingPrice = appliedTierPrice ?? Number(product.sellingPrice ?? 0);
-      const amountTotal = sellingPrice > 0 ? sellingPrice * dto.quantity : 0;
       const clientName = dto.clientName ?? 'Unknown Client';
 
       this.creditService
@@ -317,7 +334,7 @@ export class TransactionsService {
       console.error('Alert check failed after transaction:', e),
     );
 
-    return { success: true, newQuantity: newQty };
+    return { success: true, newQuantity: movement.newQuantity };
   }
 
 

@@ -5,6 +5,7 @@ import { AlertsService } from '../alerts/alerts.service';
 import { CreditService } from '../finance/credit.service';
 import { CreateTransactionDto, TransactionTypeDto } from './dto/create-transaction.dto';
 import { TransactionsService } from './transactions.service';
+import { StockMovementService } from '../stock/stock-movement.service';
 import {
   expectEveryCallScopedToOrg,
   expectNoCrossOrgRows,
@@ -33,6 +34,7 @@ function product(overrides: Record<string, unknown> = {}) {
 }
 
 function build(opts: { product?: Record<string, unknown> | null; batches?: unknown[] } = {}) {
+  const currentProduct = opts.product === null ? null : (opts.product ?? product());
   const inventoryItemFindFirst = jest.fn(async (args: { where?: { organizationId?: string } }) => {
     if (args?.where?.organizationId !== ORG) return null;
     if (opts.product === null) return null;
@@ -52,14 +54,18 @@ function build(opts: { product?: Record<string, unknown> | null; batches?: unkno
   const alertCreate = jest.fn(async ({ data }: any) => ({ id: 'alert_1', ...data }));
   const $transaction = jest.fn(async (arg: any) => {
     if (Array.isArray(arg)) return Promise.all(arg);
-    return arg({});
+    return arg(db);
   });
+  const $queryRaw = jest.fn(async () =>
+    currentProduct ? [{ quantity: String(currentProduct.quantity) }] : [],
+  );
 
   const db: any = {
     inventoryItem: { findFirst: inventoryItemFindFirst, update: inventoryItemUpdate },
     inventoryTransaction: { create: inventoryTransactionCreate, findMany: jest.fn() },
     stockBatch: { findMany: stockBatchFindMany, update: stockBatchUpdate },
     alert: { create: alertCreate },
+    $queryRaw,
     $transaction,
   };
 
@@ -72,7 +78,13 @@ function build(opts: { product?: Record<string, unknown> | null; batches?: unkno
   };
   const creditService = creditServiceMock as unknown as CreditService;
 
-  const service = new TransactionsService(prisma, alertsService, creditService);
+  const service = new TransactionsService(
+    prisma,
+    alertsService,
+    creditService,
+    undefined,
+    new StockMovementService(prisma),
+  );
 
   return {
     service,

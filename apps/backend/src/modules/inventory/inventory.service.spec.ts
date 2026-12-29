@@ -2,6 +2,7 @@ import { NotFoundException } from '@nestjs/common';
 import { CatalogSource, StockStatus, TransactionType } from '@prisma/client';
 import { PrismaService } from '../../infrastructure/prisma.service';
 import { InventoryService } from './inventory.service';
+import { StockMovementService } from '../stock/stock-movement.service';
 import { expectEveryCallScopedToOrg } from '../../test-utils/tenant-isolation';
 
 const ORG = 'org_a';
@@ -18,6 +19,9 @@ function build(
   } = {},
 ) {
   const existingList = opts.existingProducts ?? [{ id: 'p1', organizationId: ORG, variants: [] }];
+  const lockQuantity = Number(
+    (existingList[0] as any)?.variants?.[0]?.quantity ?? 10,
+  );
   const product = {
     findMany: jest.fn(async () => existingList),
     findFirst: jest.fn(async (args: any) =>
@@ -78,7 +82,10 @@ function build(
   };
   const tableOrderItem = { count: jest.fn(async () => 0) };
   const recipeIngredient = { count: jest.fn(async () => 0) };
-  const $transaction = jest.fn(async (operations: Promise<unknown>[]) => Promise.all(operations));
+  const $transaction = jest.fn(async (arg: any) =>
+    Array.isArray(arg) ? Promise.all(arg) : arg(db),
+  );
+  const $queryRaw = jest.fn(async () => [{ quantity: String(lockQuantity) }]);
   const db: any = {
     product,
     inventoryItem,
@@ -87,9 +94,11 @@ function build(
     inventoryTransaction,
     tableOrderItem,
     recipeIngredient,
+    $queryRaw,
     $transaction,
   };
-  const service = new InventoryService({ db } as unknown as PrismaService);
+  const prisma = { db } as unknown as PrismaService;
+  const service = new InventoryService(prisma, new StockMovementService(prisma));
   return {
     service,
     product,
@@ -100,6 +109,7 @@ function build(
     tableOrderItem,
     recipeIngredient,
     $transaction,
+    $queryRaw,
   };
 }
 

@@ -51,4 +51,9 @@ export class CreateTransactionDto {
   @IsOptional()
   @IsBoolean()
   pricesIncludeTax?: boolean;
+
+  /** Client-generated idempotency key: a retried request returns the first movement. */
+  @IsOptional()
+  @IsString()
+  clientRequestId?: string;
 }

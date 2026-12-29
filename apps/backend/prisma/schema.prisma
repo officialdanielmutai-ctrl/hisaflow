@@ -427,6 +427,17 @@ model InventoryTransaction {
   kraRecordedById String?        @map("kra_recorded_by_id")
   kraRecordedAt   DateTime?      @map("kra_recorded_at")
 
+  // Stock upgrade Layer 1 — first-class sale/receipt snapshots (history never
+  // re-reads the item's current price) + idempotent client retries.
+  enteredQuantity    Decimal? @map("entered_quantity") @db.Decimal(12, 3)
+  enteredPackLevelId String?  @map("entered_pack_level_id")
+  unitPrice          Decimal? @map("unit_price") @db.Decimal(12, 2)
+  unitCost           Decimal? @map("unit_cost") @db.Decimal(12, 2)
+  netRevenue         Decimal? @map("net_revenue") @db.Decimal(12, 2)
+  costOfGoods        Decimal? @map("cost_of_goods") @db.Decimal(12, 2)
+  isEstimated        Boolean  @default(false) @map("is_estimated")
+  clientRequestId    String?  @map("client_request_id")
+
   createdAt DateTime @default(now()) @map("created_at")
 
   organization Organization  @relation(fields: [organizationId], references: [id])
@@ -442,6 +453,7 @@ model InventoryTransaction {
   @@index([bookingId])
   @@index([subscriberId])
   @@index([workOrderId])
+  @@unique([organizationId, clientRequestId])
   @@map("inventory_transactions")
 }
 
