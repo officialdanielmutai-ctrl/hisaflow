@@ -17,6 +17,7 @@ import { PackLevelsService } from './pack-levels.service';
 import { StockAnalyticsService } from './stock-analytics.service';
 import { StockEnabledGuard } from './stock-enabled.guard';
 import { StockAccessService } from './stock-access.service';
+import { StockAlertsService } from './stock-alerts.service';
 
 @UseGuards(ClerkAuthGuard, RolesGuard, StockEnabledGuard)
 @Controller('stock')
@@ -27,7 +28,16 @@ export class StockController {
     private readonly stockBackfill: StockBackfillService,
     private readonly packLevels: PackLevelsService,
     private readonly stockAnalytics: StockAnalyticsService,
+    private readonly stockAlerts: StockAlertsService,
   ) {}
+
+  @Get('alerts')
+  stockAlertList(
+    @OrgContext() orgId: string,
+    @CurrentUser() user: { id?: string },
+  ) {
+    return this.stockAlerts.list(orgId, user?.id);
+  }
 
   @Get('analytics/overview')
   analyticsOverview(

@@ -17,7 +17,7 @@
 | 4 | Products + receiving UX | ◐ In progress | `Product.brand` (migration `20261229030000_add_product_brand`, CreateProductDto, product create); ReceiveStockSheet now lot-aware: calls `POST /stock/receive`, pack level uses `packLevelId` (baseQuantity fallback quantityPerUnit), tracked variants collect lot / expiry (required for LOT_EXPIRY) / unit cost / supplier; frontend types extended (trackingMode, baseUnit, pack hierarchy fields, brand) + receiveStock helper. Remaining: add-variant/add-batch shortcuts, refreshed matching offers, brand edit UI, assistant tools on the new flows, merge tool (deferred F2) |
 | 5 | Analytics engine | ◐ In progress (core service + endpoints done) | `StockAnalyticsService` + `GET /stock/analytics/products/:productId`, `/analytics/brands/:brand`, `/analytics/overview`. EAT day windows today/7d/30d/90d with previous equal period & change%; units sold from SALE ledger `quantityChange`, revenue from `netRevenue` snapshot, COGS from `costOfGoods`, gross profit/margin; velocity, days of cover, sell-through, reorder point, ABC (80/15/5 cumulative), movement class, revenue/gross-profit share, rank; `includesEstimated` flag; staff responses redact finance fields; org isolation. Remaining: projected waste, optional rollup, backfill of legacy estimated snapshots, page wiring |
 | 6 | Pages | ◐ In progress (dedicated product + brand pages shipped) | `services/stock-analytics.service.ts` (types, getters, `formatChangePct`, `coverSentence`); shared `StockPaceCards` (today/7d/30d/90d, change %, includes-estimates, finance-aware); **`/inventory/[productId]`** page: header chips (on hand, days cover, movement, ABC), pace cards, business outlook (sell-through, ABC, rank, revenue/GP share, reorder point, 30-day margin, cover sentence), staff finance note, brand link; **`/inventory/brands/[brand]`** page: rolled-up pace + outlook + product links; ProductCard name links to the product page. Remaining: overview upgrade (7-day pace/trend/expiry filters), lots/pack-levels/movements sections, charts, full a11y/theme pass |
-| 7 | Alerts and actions | ◐ In progress (lot actions shipped) | `StockMovementService` lot override (`lotId`) for explicit out movements: expired/quarantined lots allowed only with the override; SALE still blocks expired unless `allowSellExpired`; WASTAGE allowed on expired. `POST /stock/lots/:lotId/write-off` (OWNER/MANAGER): WASTAGE movement for the remaining lot quantity, reason defaults EXPIRED, lot → DEPLETED, ledger link + loss recorded. `PATCH /stock/lots/:lotId/status` (OWNER/MANAGER): ACTIVE / QUARANTINED / RECALLED / EXPIRED with no quantity change; quarantined lots are skipped by sales, re-activating restores selling. Remaining: near-expiry / low cover / dead stock / projected-waste alerts through alerts+push, return-to-supplier, assistant questions |
+| 7 | Alerts and actions | ◐ In progress (actions + computed alerts done) | Lot override (`lotId`) in StockMovementService; `POST /stock/lots/:lotId/write-off` (WASTAGE, defaults EXPIRED, lot DEPLETED) and `PATCH /stock/lots/:lotId/status` (ACTIVE/QUARANTINED/RECALLED/EXPIRED). `StockAlertsService` + `GET /stock/alerts`: NEAR_EXPIRY (lots ≤30 days), LOW_COVER (on hand ≤ 30-day velocity × (lead+3)), DEAD_STOCK (on hand, no sale in 60 days), PROJECTED_WASTE (FEFO walk of velocity × days to expiry × cost); value fields finance-gated. Remaining: creating Alert rows/push notifications from these alerts (currently computed on read), return-to-supplier, assistant questions, category-specific expiry thresholds |
 | 8 | Harden and release | ◐ In progress (feature flag wired) | `StockAccessService` + `STOCK_LOTS_FLAG = 'stock_lots'` (off by default; ORGANIZATION > BUSINESS_TYPE > GLOBAL, stable rollout bucket); `StockEnabledGuard` on all new `/stock/*` endpoints; ungated `GET /stock/availability`. Still to do: nightly invariant job, load/soak, production dry-run, staged rollout, runbook, materialised EXPIRED job |
 
 ## Baseline before the stock upgrade (recorded at `a2966fe`)
@@ -325,3 +325,20 @@
   - Remaining Layer 7: alerts (near-expiry, low cover, dead stock, projected
     waste) through the existing alerts + push systems; return-to-supplier;
     assistant stock questions.
+
+- **2026-12-29 — Layer 7 slice 2 (computed stock alerts)**:
+  - `StockAlertsService.list` + `GET /stock/alerts` (flag-gated, any member):
+    returns `{generatedAt, includeFinance, counts, alerts}` with kinds
+    NEAR_EXPIRY (ACTIVE lots with stock expiring within 30 days, daysLeft can be
+    negative), LOW_COVER (on hand ≤ 30-day velocity × (leadTimeDays ?? 3 + 3
+    safety days) and velocity > 0), DEAD_STOCK (on hand and no SALE in 60
+    days), PROJECTED_WASTE (FEFO walk: cumulative sales capacity velocity ×
+    daysLeft consumed by earlier lots, unsold remainder × lot cost). Values are
+    only included for users with `canViewFinance`.
+  - e2e stock-lots **11/11** (new: tracked item with 10 units expiring in ~5
+    days → nearExpiry 1, deadStock 1, projectedWaste 1, lot value 100 for
+    owner; staff response omits `value`, includeFinance false). Backend
+    typecheck ✅.
+  - Still open: persist these as Alert rows / push through the existing alerts
+    system (currently computed on read), return-to-supplier flow, assistant
+    stock questions, category-specific expiry thresholds.

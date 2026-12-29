@@ -656,4 +656,44 @@ describe('Stock lots — FEFO and expiry (e2e, real Postgres)', () => {
     expect(allowed.status).toBe(201);
     expect(allowed.body.newQuantity).toBe(9);
   });
+
+  it('reports near-expiry, dead stock and projected waste alerts and hides values from staff', async () => {
+    const { org, owner, item } = await seedOrg('Alerts', 'LOT_EXPIRY');
+    const expiry = new Date(Date.now() + 5 * 24 * 3600 * 1000).toISOString();
+    await receive(org.id, item.id, 10, 'NEAR', expiry, 10);
+
+    const response = await request(app, '/stock/alerts', {
+      orgId: org.id,
+      userId: owner.id,
+    });
+    expect(response.status).toBe(200);
+    expect(response.body.includeFinance).toBe(true);
+    expect(response.body.counts.nearExpiry).toBe(1);
+    expect(response.body.counts.deadStock).toBe(1);
+    expect(response.body.counts.projectedWaste).toBe(1);
+    const near = response.body.alerts.find(
+      (alert: { kind: string }) => alert.kind === 'NEAR_EXPIRY',
+    );
+    expect(near.lotId).toBeTruthy();
+    expect(near.daysLeft).toBeGreaterThanOrEqual(4);
+    expect(near.daysLeft).toBeLessThanOrEqual(6);
+    expect(near.value).toBe(100);
+
+    const staff = await prisma.db.user.create({
+      data: { clerkId: 'Alerts-staff', name: 'Staff' },
+    });
+    await prisma.db.orgMembership.create({
+      data: { organizationId: org.id, userId: staff.id, role: 'STAFF' },
+    });
+    const staffResponse = await request(app, '/stock/alerts', {
+      orgId: org.id,
+      userId: staff.id,
+    });
+    expect(staffResponse.status).toBe(200);
+    expect(staffResponse.body.includeFinance).toBe(false);
+    const staffNear = staffResponse.body.alerts.find(
+      (alert: { kind: string }) => alert.kind === 'NEAR_EXPIRY',
+    );
+    expect('value' in staffNear).toBe(false);
+  });
 });
