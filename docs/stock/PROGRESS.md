@@ -18,7 +18,7 @@
 | 5 | Analytics engine | ◐ In progress (core service + endpoints done) | `StockAnalyticsService` + `GET /stock/analytics/products/:productId`, `/analytics/brands/:brand`, `/analytics/overview`. EAT day windows today/7d/30d/90d with previous equal period & change%; units sold from SALE ledger `quantityChange`, revenue from `netRevenue` snapshot, COGS from `costOfGoods`, gross profit/margin; velocity, days of cover, sell-through, reorder point, ABC (80/15/5 cumulative), movement class, revenue/gross-profit share, rank; `includesEstimated` flag; staff responses redact finance fields; org isolation. Remaining: projected waste, optional rollup, backfill of legacy estimated snapshots, page wiring |
 | 6 | Pages | ◐ In progress (dedicated product + brand pages shipped) | `services/stock-analytics.service.ts` (types, getters, `formatChangePct`, `coverSentence`); shared `StockPaceCards` (today/7d/30d/90d, change %, includes-estimates, finance-aware); **`/inventory/[productId]`** page: header chips (on hand, days cover, movement, ABC), pace cards, business outlook (sell-through, ABC, rank, revenue/GP share, reorder point, 30-day margin, cover sentence), staff finance note, brand link; **`/inventory/brands/[brand]`** page: rolled-up pace + outlook + product links; ProductCard name links to the product page. Remaining: overview upgrade (7-day pace/trend/expiry filters), lots/pack-levels/movements sections, charts, full a11y/theme pass |
 | 7 | Alerts and actions | ☐ Pending | near-expiry, low cover, dead stock, projected waste via alerts/push; write-off/quarantine/return; assistant questions |
-| 8 | Harden and release | ☐ Pending | load/soak, nightly invariant job, production dry-run, staged rollout, runbook |
+| 8 | Harden and release | ◐ In progress (feature flag wired) | `StockAccessService` + `STOCK_LOTS_FLAG = 'stock_lots'` (off by default; ORGANIZATION > BUSINESS_TYPE > GLOBAL, stable rollout bucket); `StockEnabledGuard` on all new `/stock/*` endpoints; ungated `GET /stock/availability`. Still to do: nightly invariant job, load/soak, production dry-run, staged rollout, runbook, materialised EXPIRED job |
 
 ## Baseline before the stock upgrade (recorded at `a2966fe`)
 
@@ -284,3 +284,22 @@
   - Remaining Layer 6: inventory overview upgrade (7-day pace/trend/ABC/expiry
     filters), per-variant lots / pack levels / movements sections on the
     product page, lazy charts, full keyboard/screen-reader/theme pass.
+
+- **2026-12-29 — Layer 8 slice 1 (stock_lots feature flag)**:
+  - `StockAccessService` resolves the `stock_lots` flag exactly like the chat
+    flag: ORGANIZATION > BUSINESS_TYPE > GLOBAL scope, stable SHA-256 rollout
+    bucket, off by default when no row exists; exposes `isEnabled` /
+    `assertEnabled`.
+  - `StockEnabledGuard` applied to `StockController` (all pack-level, receive,
+    invariants, backfill, analytics routes) → 403 when the org's flag is off.
+  - Ungated `StockAvailabilityController` → `GET /stock/availability` returns
+    `{enabled}` so the UI can hide the feature.
+  - Existing inventory / transactions endpoints are untouched and keep working
+    with the flag off (trackingMode defaults to NONE).
+  - e2e: both stock specs now create a GLOBAL enabled flag in `beforeEach`;
+    new gating test in stock-lots — with the flag removed availability is
+    `{enabled:false}` and `/stock/receive` + `/stock/analytics/overview` return
+    403; adding an ORGANIZATION-scoped flag makes availability true and receive
+    201. stock-lots **8/8**, stock-analytics **4/4**, backend typecheck ✅.
+  - Still open (Layer 8): nightly invariant job + alerts, load/soak, production
+    dry-run, staged rollout, runbook; materialised EXPIRED status job.

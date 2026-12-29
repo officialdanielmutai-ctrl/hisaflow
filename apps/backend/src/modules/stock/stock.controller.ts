@@ -11,8 +11,10 @@ import { ReceiveStockDto } from './dto/stock.dto';
 import { CreatePackLevelDto } from './dto/pack-level.dto';
 import { PackLevelsService } from './pack-levels.service';
 import { StockAnalyticsService } from './stock-analytics.service';
+import { StockEnabledGuard } from './stock-enabled.guard';
+import { StockAccessService } from './stock-access.service';
 
-@UseGuards(ClerkAuthGuard, RolesGuard)
+@UseGuards(ClerkAuthGuard, RolesGuard, StockEnabledGuard)
 @Controller('stock')
 export class StockController {
   constructor(
@@ -103,5 +105,17 @@ export class StockController {
   @Post('backfill')
   backfillApply(@OrgContext() orgId: string) {
     return this.stockBackfill.apply(orgId);
+  }
+}
+
+/** Flag probe — available even when the stock upgrade is off so the UI can hide it. */
+@UseGuards(ClerkAuthGuard)
+@Controller('stock')
+export class StockAvailabilityController {
+  constructor(private readonly stockAccess: StockAccessService) {}
+
+  @Get('availability')
+  async availability(@OrgContext() orgId: string) {
+    return { enabled: await this.stockAccess.isEnabled(orgId) };
   }
 }

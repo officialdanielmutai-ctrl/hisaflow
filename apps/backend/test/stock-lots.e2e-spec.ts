@@ -22,6 +22,15 @@ describe('Stock lots — FEFO and expiry (e2e, real Postgres)', () => {
 
   beforeEach(async () => {
     await truncateAll(prisma);
+    await prisma.db.featureFlag.create({
+      data: {
+        key: 'stock_lots',
+        scope: 'GLOBAL',
+        scopeValue: '',
+        enabled: true,
+        rolloutPct: 100,
+      },
+    });
   });
 
   async function seedOrg(
@@ -510,5 +519,53 @@ describe('Stock lots — FEFO and expiry (e2e, real Postgres)', () => {
       userId: owner.id,
     });
     expect(invariants.body).toEqual({ checked: 1, violations: [] });
+  });
+
+  it('gates the stock upgrade endpoints behind the stock_lots flag', async () => {
+    const { org, owner, item } = await seedOrg('Flagged', 'NONE');
+    await prisma.db.featureFlag.deleteMany({ where: { key: 'stock_lots' } });
+
+    const off = await request(app, '/stock/availability', {
+      orgId: org.id,
+      userId: owner.id,
+    });
+    expect(off.status).toBe(200);
+    expect(off.body).toEqual({ enabled: false });
+
+    const blocked = await request(app, '/stock/receive', {
+      method: 'POST',
+      orgId: org.id,
+      userId: owner.id,
+      body: { itemId: item.id, quantity: 1 },
+    });
+    expect(blocked.status).toBe(403);
+    const blockedAnalytics = await request(app, '/stock/analytics/overview', {
+      orgId: org.id,
+      userId: owner.id,
+    });
+    expect(blockedAnalytics.status).toBe(403);
+
+    // An organisation-scoped flag turns it on for this org only.
+    await prisma.db.featureFlag.create({
+      data: {
+        key: 'stock_lots',
+        scope: 'ORGANIZATION',
+        scopeValue: org.id,
+        enabled: true,
+        rolloutPct: 100,
+      },
+    });
+    const on = await request(app, '/stock/availability', {
+      orgId: org.id,
+      userId: owner.id,
+    });
+    expect(on.body).toEqual({ enabled: true });
+    const allowed = await request(app, '/stock/receive', {
+      method: 'POST',
+      orgId: org.id,
+      userId: owner.id,
+      body: { itemId: item.id, quantity: 2, unitCost: 5 },
+    });
+    expect(allowed.status).toBe(201);
   });
 });

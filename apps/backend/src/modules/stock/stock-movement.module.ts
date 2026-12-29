@@ -6,9 +6,12 @@ import { StockBackfillService } from './stock-backfill.service';
 import { PackLevelsService } from './pack-levels.service';
 import { StockAnalyticsService } from './stock-analytics.service';
 import { StockController } from './stock.controller';
+import { StockAvailabilityController } from './stock.controller';
+import { StockEnabledGuard } from './stock-enabled.guard';
+import { StockAccessService } from './stock-access.service';
 
 @Module({
-  controllers: [StockController],
+  controllers: [StockController, StockAvailabilityController],
   providers: [
     StockMovementService,
     StockLotsService,
@@ -16,6 +19,8 @@ import { StockController } from './stock.controller';
     StockBackfillService,
     PackLevelsService,
     StockAnalyticsService,
+    StockAccessService,
+    StockEnabledGuard,
   ],
   exports: [
     StockMovementService,
@@ -24,6 +29,7 @@ import { StockController } from './stock.controller';
     StockBackfillService,
     PackLevelsService,
     StockAnalyticsService,
+    StockAccessService,
   ],
 })
 export class StockMovementModule {}

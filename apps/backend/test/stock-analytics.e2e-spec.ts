@@ -31,6 +31,15 @@ describe('Stock analytics (e2e, golden dataset)', () => {
 
   beforeEach(async () => {
     await truncateAll(prisma);
+    await prisma.db.featureFlag.create({
+      data: {
+        key: 'stock_lots',
+        scope: 'GLOBAL',
+        scopeValue: '',
+        enabled: true,
+        rolloutPct: 100,
+      },
+    });
   });
 
   async function seed() {
