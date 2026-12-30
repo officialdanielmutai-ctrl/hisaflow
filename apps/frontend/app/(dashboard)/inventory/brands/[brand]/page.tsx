@@ -7,6 +7,7 @@ import { useAuth } from '@clerk/nextjs';
 import { ArrowLeft } from 'lucide-react';
 import { useMyOrganization } from '@/hooks/useMyOrganization';
 import StockPaceCards from '@/components/inventory/StockPaceCards';
+import StockPaceChart from '@/components/inventory/StockPaceChart';
 import {
   coverSentence,
   getBrandStockAnalytics,
@@ -110,6 +111,7 @@ export default function BrandStockPage() {
           includeFinance={data.includeFinance}
           currency={currency}
         />
+        <StockPaceChart periods={data.periods} />
       </section>
 
       <section className="mt-5 rounded-2xl border border-[var(--color-border)] bg-[var(--color-bg-surface)] p-4">

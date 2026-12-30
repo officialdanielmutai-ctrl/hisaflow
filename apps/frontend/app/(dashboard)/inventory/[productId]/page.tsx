@@ -17,6 +17,7 @@ import {
   stockToneText,
 } from '@/lib/stock-colours';
 import StockPaceCards from '@/components/inventory/StockPaceCards';
+import StockPaceChart from '@/components/inventory/StockPaceChart';
 import {
   coverSentence,
   getProductStockAnalytics,
@@ -213,6 +214,7 @@ export default function ProductStockPage() {
           Pace
         </h2>
         <StockPaceCards periods={periods} includeFinance={hasFinance} currency={currency} />
+        <StockPaceChart periods={periods} />
       </section>
 
       <section className="mt-5 rounded-2xl border border-[var(--color-border)] bg-[var(--color-bg-surface)] p-4">

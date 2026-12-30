@@ -25,6 +25,7 @@ export default function StockInsightsPanel() {
   const [rows, setRows] = useState<OverviewProductRow[]>([]);
   const [includeFinance, setIncludeFinance] = useState(false);
   const [filter, setFilter] = useState<InsightFilter>('ALL');
+  const [search, setSearch] = useState('');
   const [failed, setFailed] = useState(false);
 
   useEffect(() => {
@@ -70,11 +71,19 @@ export default function StockInsightsPanel() {
     }
   }, [rows, filter]);
 
+  const matched = useMemo(() => {
+    const query = search.trim().toLowerCase();
+    if (!query) return filtered;
+    return filtered.filter((row) =>
+      `${row.name} ${row.brand ?? ''} ${row.category ?? ''}`
+        .toLowerCase()
+        .includes(query),
+    );
+  }, [filtered, search]);
+
   if (failed || enabled !== true || rows.length === 0) return null;
 
-  const sorted = [...filtered]
-    .sort((a, b) => b.units7d - a.units7d)
-    .slice(0, 8);
+  const sorted = [...matched].sort((a, b) => b.units7d - a.units7d);
   const filters: Array<[InsightFilter, string]> = [
     ['ALL', 'All'],
     ['LOW_COVER', 'Low cover'],
@@ -111,37 +120,72 @@ export default function StockInsightsPanel() {
         </div>
       </div>
 
+      <div className="mt-3 flex items-center gap-2">
+        <label className="flex-1">
+          <span className="sr-only">Search stock insights</span>
+          <input
+            type="search"
+            value={search}
+            onChange={(event) => setSearch(event.target.value)}
+            placeholder="Search product, brand or category…"
+            aria-label="Search stock insights"
+            className="w-full rounded-xl border border-[var(--color-border)] bg-[var(--color-bg-base)] px-3 py-2 text-sm text-[var(--color-text-primary)] placeholder:text-[var(--color-text-muted)] focus:outline-none focus:ring-2 focus:ring-[var(--color-accent)]"
+          />
+        </label>
+        <span className="flex-shrink-0 text-[10px] text-[var(--color-text-muted)]">
+          {sorted.length} of {rows.length}
+        </span>
+      </div>
+
       {sorted.length === 0 ? (
         <p className="mt-3 text-xs text-[var(--color-text-muted)]">
-          Nothing in this filter yet.
+          No products match this search or filter.
         </p>
       ) : (
-        <ul className="mt-3 divide-y divide-[var(--color-border)]">
-          {sorted.map((row) => (
-            <li key={row.id}>
-              <Link
-                href={`/inventory/${row.id}`}
-                className="flex items-center justify-between gap-2 py-2 hover:bg-[var(--color-bg-base)]"
-              >
-                <span className="min-w-0">
-                  <span className="block truncate text-sm font-semibold text-[var(--color-text-primary)]">
-                    {row.name}
+        <div
+          className="mt-2 max-h-[248px] overflow-y-auto overscroll-contain rounded-xl border border-[var(--color-border)]"
+          aria-label="Stock insights list — scroll inside for more"
+          tabIndex={0}
+        >
+          <ul className="divide-y divide-[var(--color-border)]">
+            {sorted.map((row) => (
+              <li key={row.id}>
+                <Link
+                  href={`/inventory/${row.id}`}
+                  className="flex items-center justify-between gap-2 px-3 py-2 hover:bg-[var(--color-bg-base)]"
+                >
+                  <span className="min-w-0">
+                    <span className="block truncate text-sm font-semibold text-[var(--color-text-primary)]">
+                      {row.name}
+                    </span>
+                    <span className="text-[11px] text-[var(--color-text-muted)]">
+                      {row.units7d} sold · 7d
+                      {row.daysOfCover !== null ? ` · ${row.daysOfCover}d cover` : ''}
+                      {row.abcClass ? ` · ABC ${row.abcClass}` : ''}
+                    </span>
                   </span>
-                  <span className="text-[11px] text-[var(--color-text-muted)]">
-                    {row.units7d} sold · 7d
-                    {row.daysOfCover !== null ? ` · ${row.daysOfCover}d cover` : ''}
-                    {row.abcClass ? ` · ABC ${row.abcClass}` : ''}
+                  <span className="flex flex-shrink-0 items-center gap-2">
+                    {row.movementClass && (
+                      <span
+                        className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${stockToneBadge[movementTone(row.movementClass)]}`}
+                      >
+                        {row.movementClass}
+                      </span>
+                    )}
+                    <span className="text-[10px] font-semibold text-[var(--color-accent)]">
+                      View insight →
+                    </span>
                   </span>
-                </span>
-                {row.movementClass && (
-                  <span className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${stockToneBadge[movementTone(row.movementClass)]}`}>
-                    {row.movementClass}
-                  </span>
-                )}
-              </Link>
-            </li>
-          ))}
-        </ul>
+                </Link>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+      {sorted.length > 5 && (
+        <p className="mt-1.5 text-[10px] text-[var(--color-text-muted)]">
+          Scroll inside the list to see all {sorted.length} products — the inventory below stays in place.
+        </p>
       )}
       {includeFinance && (
         <p className="mt-2 text-[10px] text-[var(--color-text-muted)]">

@@ -31,7 +31,7 @@ export default function StockPaceCards({
         return (
           <div
             key={key}
-            className="rounded-2xl border border-[var(--color-border)] bg-[var(--color-bg-surface)] p-3"
+            className="flex flex-col rounded-2xl border border-[var(--color-border)] bg-[var(--color-bg-surface)] p-3"
           >
             <p className="text-xs font-semibold text-[var(--color-text-secondary)]">
               {STOCK_PERIOD_LABELS[key]}
@@ -42,25 +42,30 @@ export default function StockPaceCards({
             <p className="text-[11px] text-[var(--color-text-muted)]">
               units sold · {period.averageDailySales}/day
             </p>
-            {includeFinance && period.revenue !== undefined && (
-              <p className="mt-2 text-sm font-semibold text-[var(--color-text-primary)]">
-                {money(period.revenue, currency)}
-              </p>
-            )}
-            <div className="mt-1 flex flex-wrap gap-x-2 gap-y-0.5 text-[11px] text-[var(--color-text-secondary)]">
-              <span className={stockToneText[changeTone(period.changePct.unitsSold)]}>
-                Units {formatChangePct(period.changePct.unitsSold)}
-              </span>
-              {includeFinance && period.changePct.revenue !== undefined && (
-                <span className={stockToneText[changeTone(period.changePct.revenue)]}>
-                  Revenue {formatChangePct(period.changePct.revenue)}
-                </span>
-              )}
-            </div>
             {period.includesEstimated && (
-              <span className="mt-1 inline-block rounded-md bg-[var(--color-bg-base)] px-1.5 py-0.5 text-[10px] text-[var(--color-text-muted)]">
+              <span className="mt-1 inline-block self-start rounded-md bg-[var(--color-bg-base)] px-1.5 py-0.5 text-[10px] text-[var(--color-text-muted)]">
                 includes estimates
               </span>
+            )}
+            {includeFinance && period.revenue !== undefined && (
+              <div className="mt-2">
+                <div className="flex items-baseline justify-between gap-2">
+                  <span className="text-[11px] font-semibold uppercase tracking-wide text-[var(--color-text-secondary)]">
+                    Revenue
+                  </span>
+                  {period.changePct.revenue !== null &&
+                    period.changePct.revenue !== undefined && (
+                      <span
+                        className={`text-[11px] font-semibold ${stockToneText[changeTone(period.changePct.revenue)]}`}
+                      >
+                        {formatChangePct(period.changePct.revenue)}
+                      </span>
+                    )}
+                </div>
+                <p className="mt-0.5 text-sm font-bold text-[var(--color-text-primary)]">
+                  {money(period.revenue, currency)}
+                </p>
+              </div>
             )}
           </div>
         );

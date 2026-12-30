@@ -198,6 +198,13 @@ export default function ProductCard({
             {product.category && (
               <p className="text-[10px] text-[var(--color-text-secondary)]">{product.category}</p>
             )}
+            <Link
+              href={`/inventory/${product.id}`}
+              onClick={(event) => event.stopPropagation()}
+              className="mt-0.5 inline-flex items-center gap-1 text-[10px] font-semibold text-[var(--color-accent)] hover:underline"
+            >
+              View insight →
+            </Link>
           </div>
         </div>
 
