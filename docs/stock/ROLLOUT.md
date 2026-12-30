@@ -78,3 +78,26 @@ needs to be applied per organisation via `GET /stock/backfill/preview` then
   plus user reports.
 - Nightly job (`StockMaintenanceService.nightly`) runs at midnight
   Africa/Nairobi for enabled orgs (expiry pass + invariants + alert sync).
+
+## Step 2 — GLOBAL LAUNCH (user decision, 2026-12-30)
+
+The user explicitly chose to widen the rollout to global and fully launch the feature
+(overriding the earlier weekly-gated plan).
+
+- `stock_lots` **GLOBAL** row upserted: `enabled=true`, `rollout_pct=100`,
+  `updated_by='stock-global-launch-2026-12-30'` (14 enabled `stock_lots` rows total:
+  GLOBAL + the 13 earlier organisation-scoped rows, which were kept).
+- **CHEMIST opening-lot backfill applied to production** for all 6 CHEMIST orgs:
+  PEMA clinic 2, AGNES chemist 2, Simulated Chemist #9625 8, Soj 5 → **17 active
+  items set to LOT_EXPIRY, 17 opening lots created (10,756 base units)**, 0
+  differences; legacy batches kept and `quantityReceived` normalised.
+  - First apply attempt failed mid-run (Prisma interactive-transaction 5s timeout
+    on the larger orgs); reran idempotently with a 60s timeout — remaining 13
+    lots created. Verification after: tracked items 17, lot-sum mismatches 0,
+    negative lots 0, differences 0.
+  - The 182 pre-existing ledger mismatches remain as the documented legacy
+    baseline (unchanged by backfill).
+- Instant off-switch: set the GLOBAL `stock_lots` row `enabled=false`
+  (org rows can be disabled individually too).
+- Note: other business types keep trackingMode NONE; they can opt in per variant
+  (flag is now visible to all orgs).
