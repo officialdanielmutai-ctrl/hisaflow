@@ -7,6 +7,15 @@ import { useAuth } from '@clerk/nextjs';
 import { ArrowLeft } from 'lucide-react';
 import { useMyOrganization } from '@/hooks/useMyOrganization';
 import { useRole } from '@/hooks/useRole';
+import {
+  abcTone,
+  coverTone,
+  lotDaysTone,
+  lotStatusTone,
+  movementTone,
+  stockToneBadge,
+  stockToneText,
+} from '@/lib/stock-colours';
 import StockPaceCards from '@/components/inventory/StockPaceCards';
 import {
   coverSentence,
@@ -174,17 +183,17 @@ export default function ProductStockPage() {
             On hand: {outlook.onHand}
           </span>
           {outlook.daysOfCover !== null && outlook.daysOfCover !== undefined && (
-            <span className="rounded-full bg-[var(--color-bg-surface)] px-2.5 py-1 font-semibold">
+            <span className={`rounded-full px-2.5 py-1 font-semibold ${stockToneBadge[coverTone(outlook.daysOfCover)]}`}>
               {outlook.daysOfCover} days cover
             </span>
           )}
           {outlook.movementClass && (
-            <span className="rounded-full bg-[var(--color-bg-surface)] px-2.5 py-1 font-semibold">
+            <span className={`rounded-full px-2.5 py-1 font-semibold ${stockToneBadge[movementTone(outlook.movementClass)]}`}>
               {outlook.movementClass}
             </span>
           )}
           {hasFinance && outlook.abcClass && (
-            <span className="rounded-full bg-[var(--color-bg-surface)] px-2.5 py-1 font-semibold">
+            <span className={`rounded-full px-2.5 py-1 font-semibold ${stockToneBadge[abcTone(outlook.abcClass)]}`}>
               ABC {outlook.abcClass}
             </span>
           )}
@@ -362,7 +371,7 @@ export default function ProductStockPage() {
                       className="flex flex-wrap items-center justify-between gap-2 py-1.5"
                     >
                       <span className="font-semibold">{lot.batchNumber}</span>
-                      <span className="text-[var(--color-text-muted)]">
+                      <span className={stockToneText[lotDaysTone(lot.daysLeft)]}>
                         {lot.expiryDate
                           ? new Date(lot.expiryDate).toLocaleDateString()
                           : 'no expiry'}
@@ -375,7 +384,7 @@ export default function ProductStockPage() {
                       <span>
                         {Number(lot.quantity)} {variant.unit}
                       </span>
-                      <span className="rounded-full bg-[var(--color-bg-base)] px-2 py-0.5 text-[10px]">
+                      <span className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${stockToneBadge[lotStatusTone(lot.status)]}`}>
                         {lot.status}
                       </span>
                     </li>

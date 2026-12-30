@@ -9,6 +9,7 @@ import {
   getStockOverview,
   type OverviewProductRow,
 } from '@/services/stock-analytics.service';
+import { movementTone, stockToneBadge } from '@/lib/stock-colours';
 
 type InsightFilter = 'ALL' | 'LOW_COVER' | 'DEAD' | 'A';
 
@@ -133,7 +134,7 @@ export default function StockInsightsPanel() {
                   </span>
                 </span>
                 {row.movementClass && (
-                  <span className="rounded-full bg-[var(--color-bg-base)] px-2 py-0.5 text-[10px] font-semibold text-[var(--color-text-secondary)]">
+                  <span className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${stockToneBadge[movementTone(row.movementClass)]}`}>
                     {row.movementClass}
                   </span>
                 )}

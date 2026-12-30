@@ -12,6 +12,7 @@ import {
   getBrandStockAnalytics,
   type BrandStockAnalytics,
 } from '@/services/stock-analytics.service';
+import { coverTone, stockToneText } from '@/lib/stock-colours';
 
 export default function BrandStockPage() {
   const params = useParams<{ brand: string }>();
@@ -123,7 +124,7 @@ export default function BrandStockPage() {
           </div>
           <div>
             <dt className="text-[11px] text-[var(--color-text-muted)]">Days of cover</dt>
-            <dd className="font-semibold">
+            <dd className={`font-semibold ${stockToneText[coverTone(data.outlook.daysOfCover)]}`}>
               {data.outlook.daysOfCover ?? 'No recent sales'}
             </dd>
           </div>

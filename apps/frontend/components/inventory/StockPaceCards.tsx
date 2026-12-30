@@ -7,6 +7,7 @@ import {
   type StockPeriod,
   type StockPeriodKey,
 } from '@/services/stock-analytics.service';
+import { changeTone, stockToneText } from '@/lib/stock-colours';
 
 interface StockPaceCardsProps {
   periods: Record<StockPeriodKey, StockPeriod>;
@@ -47,9 +48,13 @@ export default function StockPaceCards({
               </p>
             )}
             <div className="mt-1 flex flex-wrap gap-x-2 gap-y-0.5 text-[11px] text-[var(--color-text-secondary)]">
-              <span>Units {formatChangePct(period.changePct.unitsSold)}</span>
+              <span className={stockToneText[changeTone(period.changePct.unitsSold)]}>
+                Units {formatChangePct(period.changePct.unitsSold)}
+              </span>
               {includeFinance && period.changePct.revenue !== undefined && (
-                <span>Revenue {formatChangePct(period.changePct.revenue)}</span>
+                <span className={stockToneText[changeTone(period.changePct.revenue)]}>
+                  Revenue {formatChangePct(period.changePct.revenue)}
+                </span>
               )}
             </div>
             {period.includesEstimated && (
