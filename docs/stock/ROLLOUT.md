@@ -101,3 +101,13 @@ The user explicitly chose to widen the rollout to global and fully launch the fe
   (org rows can be disabled individually too).
 - Note: other business types keep trackingMode NONE; they can opt in per variant
   (flag is now visible to all orgs).
+
+## Step 3 — Shop (DUKA) & Mini Mart tracking opt-in with API/UI (2026-12-30)
+
+Per user request, lot tracking was extended to the shop and mini-mart verticals:
+
+- **API:** `PATCH /stock/tracking/:itemId` (OWNER/MANAGER, flag-gated) body `{ trackingMode: 'NONE' | 'LOT' | 'LOT_EXPIRY' }`. Turning tracking on from NONE creates an opening lot for the current quantity (uses legacy batchNumber/expiryDate/costPrice when present, else `OPENING`/`UNTRACKED-OPENING`), so lot sum == quantity immediately. Turning it off is refused while any lot still has stock. LOT ↔ LOT_EXPIRY switches are allowed.
+- **UI:** product page variant rows now show a **Lot tracking** select (Off / Lot / Lot + expiry) for users with `canEditInventory` (owner/manager); changing it calls the API and reloads. Staff do not see it (API also returns 403).
+- **Backfill:** `StockBackfillService.preview` now treats CHEMIST, **DUKA** and **MINI_MART** as eligible (target LOT_EXPIRY). Dry-run before applying: 135 active shop/mini-mart items, 132 need opening lots (3,330 units), 0 negative differences, 0 past expiry dates (all had no expiry).
+- **Applied to production** (2026-12-30): Gills Mini Mart 76 lots, Jos shop 2, Simulated Duka 13 + 14, Simulated Mini Mart 13 + 13, shop_test 1 → **135 items LOT_EXPIRY, 132 opening lots**; post-verify tracked items 135, lot-sum mismatches 0, negative lots 0, differences 0.
+- e2e: new tracking API test (enable → opening lot qty 10, sale 2 → 8, disable with stock → 400, STAFF → 403); stock-lots suite 14/14.

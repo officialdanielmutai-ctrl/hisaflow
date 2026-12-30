@@ -78,3 +78,8 @@ export class ReturnToSupplierDto {
   @IsString()
   reason?: string;
 }
+
+export class UpdateTrackingModeDto {
+  @IsIn(['NONE', 'LOT', 'LOT_EXPIRY'])
+  trackingMode!: 'NONE' | 'LOT' | 'LOT_EXPIRY';
+}

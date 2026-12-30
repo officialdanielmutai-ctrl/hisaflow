@@ -6,12 +6,14 @@ import { useParams } from 'next/navigation';
 import { useAuth } from '@clerk/nextjs';
 import { ArrowLeft } from 'lucide-react';
 import { useMyOrganization } from '@/hooks/useMyOrganization';
+import { useRole } from '@/hooks/useRole';
 import StockPaceCards from '@/components/inventory/StockPaceCards';
 import {
   coverSentence,
   getProductStockAnalytics,
   getStockLots,
   getStockMovements,
+  updateVariantTrackingMode,
   type ProductStockAnalytics,
   type StockLot,
   type StockMovementRow,
@@ -22,6 +24,7 @@ export default function ProductStockPage() {
   const productId = params?.productId;
   const { getToken } = useAuth();
   const { membership } = useMyOrganization();
+  const { canEditInventory } = useRole();
   const organizationId = membership?.organization.id;
   const currency = membership?.organization.currency || 'KES';
 
@@ -30,6 +33,8 @@ export default function ProductStockPage() {
   const [loading, setLoading] = useState(true);
   const [lotsByVariant, setLotsByVariant] = useState<Record<string, StockLot[]>>({});
   const [movements, setMovements] = useState<StockMovementRow[]>([]);
+  const [trackingBusy, setTrackingBusy] = useState<string | null>(null);
+  const [trackingError, setTrackingError] = useState<string | null>(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -127,6 +132,25 @@ export default function ProductStockPage() {
   const variants = data.variants ?? [];
   const money = (value: number) =>
     `${currency} ${Math.round(value).toLocaleString()}`;
+
+  const changeTracking = async (
+    itemId: string,
+    mode: 'NONE' | 'LOT' | 'LOT_EXPIRY',
+  ) => {
+    setTrackingBusy(itemId);
+    setTrackingError(null);
+    try {
+      const token = await getToken();
+      if (!token || !organizationId) return;
+      await updateVariantTrackingMode(token, organizationId, itemId, mode);
+      window.location.reload();
+    } catch (err) {
+      setTrackingError(
+        err instanceof Error ? err.message : 'Could not update lot tracking',
+      );
+      setTrackingBusy(null);
+    }
+  };
 
   return (
     <div className="mx-auto w-full max-w-4xl p-4 sm:p-6">
@@ -293,6 +317,30 @@ export default function ProductStockPage() {
                     )}
                 </div>
               </div>
+              {canEditInventory && (
+                <label className="mt-2 flex items-center gap-2 text-[11px] text-[var(--color-text-secondary)]">
+                  Lot tracking
+                  <select
+                    aria-label={`Lot tracking for ${variant.name}`}
+                    value={variant.trackingMode ?? 'NONE'}
+                    disabled={trackingBusy === variant.id}
+                    onChange={(event) =>
+                      void changeTracking(
+                        variant.id,
+                        event.target.value as 'NONE' | 'LOT' | 'LOT_EXPIRY',
+                      )
+                    }
+                    className="rounded-lg border border-[var(--color-border)] bg-[var(--color-bg-base)] px-2 py-1 text-[11px]"
+                  >
+                    <option value="NONE">Off</option>
+                    <option value="LOT">Lot</option>
+                    <option value="LOT_EXPIRY">Lot + expiry</option>
+                  </select>
+                </label>
+              )}
+              {trackingError && (
+                <p className="mt-1 text-[11px] text-red-500">{trackingError}</p>
+              )}
               {variant.packaging.length > 0 && (
                 <div className="mt-2 flex flex-wrap gap-1.5">
                   {variant.packaging.map((level) => (

@@ -230,6 +230,100 @@ export class StockLotsService {
     };
   }
 
+  /**
+   * Owner/manager opt-in for lot tracking on any variant (any vertical).
+   * Turning tracking on from NONE creates an opening lot for the current
+   * quantity (using the legacy batchNumber/expiryDate/costPrice when present)
+   * so the lot sum equals the variant quantity immediately. Turning it off is
+   * only allowed when no lot has remaining stock.
+   */
+  async setTrackingMode(
+    organizationId: string,
+    itemId: string,
+    trackingMode: 'NONE' | 'LOT' | 'LOT_EXPIRY',
+  ) {
+    const item = await this.prisma.db.inventoryItem.findFirst({
+      where: { id: itemId, organizationId },
+      select: {
+        id: true,
+        quantity: true,
+        trackingMode: true,
+        batchNumber: true,
+        expiryDate: true,
+        costPrice: true,
+      },
+    });
+    if (!item) throw new NotFoundException('Inventory item not found');
+    if (item.trackingMode === trackingMode) {
+      return { success: true, itemId: item.id, trackingMode };
+    }
+    if (trackingMode === 'NONE') {
+      const withStock = await this.prisma.db.stockBatch.count({
+        where: { organizationId, inventoryItemId: item.id, quantity: { gt: 0 } },
+      });
+      if (withStock > 0) {
+        throw new BadRequestException(
+          'Cannot turn off lot tracking while lots still have stock — write them off or return them first.',
+        );
+      }
+      await this.prisma.db.inventoryItem.update({
+        where: { id: item.id },
+        data: { trackingMode: 'NONE' },
+      });
+      return { success: true, itemId: item.id, trackingMode };
+    }
+    if (item.trackingMode === 'NONE') {
+      const quantity = Math.round(Number(item.quantity) * 1000) / 1000;
+      await this.prisma.db.$transaction(
+        async (tx) => {
+          const existing = await tx.stockBatch.findMany({
+            where: { organizationId, inventoryItemId: item.id },
+            select: { quantity: true },
+          });
+          const existingTotal = existing.reduce(
+            (sum, batch) => sum + Number(batch.quantity),
+            0,
+          );
+          const difference = Math.round((quantity - existingTotal) * 1000) / 1000;
+          if (difference < -0.0005) {
+            throw new BadRequestException(
+              'Existing batch total exceeds stock quantity — reconcile before enabling lot tracking.',
+            );
+          }
+          await tx.inventoryItem.update({
+            where: { id: item.id },
+            data: { trackingMode },
+          });
+          if (difference > 0.0005) {
+            await tx.stockBatch.create({
+              data: {
+                organizationId,
+                inventoryItemId: item.id,
+                batchNumber:
+                  item.batchNumber?.trim() ||
+                  (existing.length > 0 ? 'UNTRACKED-OPENING' : 'OPENING'),
+                expiryDate: item.expiryDate,
+                quantity: difference,
+                quantityReceived: difference,
+                unitCost: item.costPrice,
+                costPrice: item.costPrice,
+                status: 'ACTIVE',
+                note: 'Opening lot on tracking enable',
+              },
+            });
+          }
+        },
+        { timeout: 30000 },
+      );
+      return { success: true, itemId: item.id, trackingMode };
+    }
+    await this.prisma.db.inventoryItem.update({
+      where: { id: item.id },
+      data: { trackingMode },
+    });
+    return { success: true, itemId: item.id, trackingMode };
+  }
+
   /** Recent movement ledger with the lots each movement touched. */
   async listMovements(
     organizationId: string,

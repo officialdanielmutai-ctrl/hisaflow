@@ -283,6 +283,7 @@ export class StockAnalyticsService {
             quantity: true,
             reorderThreshold: true,
             leadTimeDays: true,
+            trackingMode: true,
             sellingPrice: true,
             costPrice: true,
             packaging: {
@@ -444,6 +445,7 @@ export class StockAnalyticsService {
           quantity: Number(variant.quantity),
           reorderThreshold: Number(variant.reorderThreshold ?? 0),
           leadTimeDays: variant.leadTimeDays ?? null,
+          trackingMode: variant.trackingMode,
           sellingPrice:
             variant.sellingPrice !== null ? Number(variant.sellingPrice) : null,
           ...(includeFinance

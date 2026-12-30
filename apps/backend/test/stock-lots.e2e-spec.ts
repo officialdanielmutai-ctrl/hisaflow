@@ -863,4 +863,61 @@ describe('Stock lots — FEFO and expiry (e2e, real Postgres)', () => {
     });
     expect(refreshed.quantity.toString()).toBe('0');
   });
+
+  it('lets a manager enable lot tracking on any variant with an opening lot, and refuses to disable it with stock', async () => {
+    const { org, owner, item } = await seedOrg('OptIn', 'NONE');
+    await receive(org.id, item.id, 10, 'OPEN-PRE', '2027-01-01', 5);
+
+    const enable = await request(app, `/stock/tracking/${item.id}`, {
+      method: 'PATCH',
+      orgId: org.id,
+      userId: owner.id,
+      body: { trackingMode: 'LOT_EXPIRY' },
+    });
+    expect(enable.status).toBe(200);
+    expect(enable.body.trackingMode).toBe('LOT_EXPIRY');
+
+    const refreshed = await prisma.db.inventoryItem.findUniqueOrThrow({
+      where: { id: item.id },
+    });
+    expect(refreshed.trackingMode).toBe('LOT_EXPIRY');
+    const lots = await prisma.db.stockBatch.findMany({
+      where: { organizationId: org.id, inventoryItemId: item.id },
+    });
+    expect(lots).toHaveLength(1);
+    expect(lots[0].quantity.toString()).toBe('10');
+    expect(lots[0].quantityReceived?.toString()).toBe('10');
+    expect(lots[0].status).toBe('ACTIVE');
+
+    const sale = await request(app, '/transactions', {
+      method: 'POST',
+      orgId: org.id,
+      userId: owner.id,
+      body: { itemId: item.id, type: 'SALE', quantity: 2 },
+    });
+    expect(sale.status).toBe(201);
+    expect(sale.body.newQuantity).toBe(8);
+
+    const disable = await request(app, `/stock/tracking/${item.id}`, {
+      method: 'PATCH',
+      orgId: org.id,
+      userId: owner.id,
+      body: { trackingMode: 'NONE' },
+    });
+    expect(disable.status).toBe(400);
+
+    const staff = await prisma.db.user.create({
+      data: { clerkId: 'OptIn-staff', name: 'Staff' },
+    });
+    await prisma.db.orgMembership.create({
+      data: { organizationId: org.id, userId: staff.id, role: 'STAFF' },
+    });
+    const forbidden = await request(app, `/stock/tracking/${item.id}`, {
+      method: 'PATCH',
+      orgId: org.id,
+      userId: staff.id,
+      body: { trackingMode: 'LOT' },
+    });
+    expect(forbidden.status).toBe(403);
+  });
 });

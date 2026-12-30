@@ -49,8 +49,13 @@ export class StockBackfillService {
     });
     if (!org) throw new NotFoundException('Organisation not found');
 
-    const targetTrackingMode: 'LOT_EXPIRY' | null =
-      org.businessType === 'CHEMIST' ? 'LOT_EXPIRY' : null;
+    const targetTrackingMode: 'LOT_EXPIRY' | null = [
+      'CHEMIST',
+      'DUKA',
+      'MINI_MART',
+    ].includes(org.businessType)
+      ? 'LOT_EXPIRY'
+      : null;
 
     if (!targetTrackingMode) {
       return {

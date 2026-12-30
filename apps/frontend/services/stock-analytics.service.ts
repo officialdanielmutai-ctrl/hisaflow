@@ -1,4 +1,4 @@
-import { apiGet } from '@/lib/api-client';
+import { apiGet, apiPatch } from '@/lib/api-client';
 
 export type StockPeriodKey = 'today' | '7d' | '30d' | '90d';
 
@@ -79,6 +79,7 @@ export interface ProductStockVariant {
   quantity: number;
   reorderThreshold: number;
   leadTimeDays: number | null;
+  trackingMode?: 'NONE' | 'LOT' | 'LOT_EXPIRY';
   sellingPrice: number | null;
   costPrice?: number | null;
   packaging: ProductStockPackLevel[];
@@ -223,6 +224,20 @@ export async function getStockAvailability(
   organizationId: string,
 ): Promise<{ enabled: boolean }> {
   return apiGet<{ enabled: boolean }>('/stock/availability', token, organizationId);
+}
+
+export async function updateVariantTrackingMode(
+  token: string,
+  organizationId: string,
+  itemId: string,
+  trackingMode: 'NONE' | 'LOT' | 'LOT_EXPIRY',
+): Promise<{ success: boolean; itemId: string; trackingMode: string }> {
+  return apiPatch(
+    `/stock/tracking/${encodeURIComponent(itemId)}`,
+    token,
+    organizationId,
+    { trackingMode },
+  );
 }
 
 export const STOCK_PERIOD_KEYS: StockPeriodKey[] = ['today', '7d', '30d', '90d'];

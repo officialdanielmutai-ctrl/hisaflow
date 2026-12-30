@@ -10,6 +10,7 @@ import { StockBackfillService } from './stock-backfill.service';
 import {
   ReceiveStockDto,
   ReturnToSupplierDto,
+  UpdateTrackingModeDto,
   UpdateLotStatusDto,
   WriteOffLotDto,
 } from './dto/stock.dto';
@@ -191,6 +192,17 @@ export class StockController {
       dto.quantity,
       dto.reason,
     );
+  }
+
+  /** Enable/disable lot tracking for a variant (OWNER/MANAGER; any vertical). */
+  @Roles(AppRole.OWNER, AppRole.MANAGER)
+  @Patch('tracking/:itemId')
+  setTrackingMode(
+    @Param('itemId') itemId: string,
+    @Body() dto: UpdateTrackingModeDto,
+    @OrgContext() orgId: string,
+  ) {
+    return this.stockLots.setTrackingMode(orgId, itemId, dto.trackingMode);
   }
 }
 
