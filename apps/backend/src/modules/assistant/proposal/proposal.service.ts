@@ -113,6 +113,19 @@ export class ProposalService {
     });
   }
 
+  /** True when this conversation has any proposal (used to tell real proposal
+   * replies from fake "proposal created" claims in thread history). */
+  async existsForConversation(
+    organizationId: string,
+    conversationId: string,
+  ): Promise<boolean> {
+    const row = await this.prisma.db.assistantProposal.findFirst({
+      where: { organizationId, conversationId },
+      select: { id: true },
+    });
+    return Boolean(row);
+  }
+
   async list(
     organizationId: string,
     status?: AssistantProposalStatus,

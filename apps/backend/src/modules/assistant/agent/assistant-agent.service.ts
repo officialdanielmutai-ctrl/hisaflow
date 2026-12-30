@@ -62,6 +62,13 @@ export class AssistantAgentService {
     };
     const available = await this.policy.filterTools(this.registry.listFor(ctx), ctx);
     const schemas = this.registry.toSchemas(available);
+    // A real proposal row in this conversation means an earlier
+    // "I've prepared N proposal(s) … for your review" reply was legitimate;
+    // keep it verbatim so a repeat request ("Ibuprofen sold" again) can create
+    // a fresh proposal instead of the model echoing the neutralised sentence.
+    const hasConversationProposals = conversationId
+      ? await this.proposals.existsForConversation(organizationId, conversationId)
+      : false;
 
     const messages: AgentMessage[] = [
       { role: 'system', content: this.systemPrompt(ctx, inputMode) },
@@ -69,11 +76,15 @@ export class AssistantAgentService {
       // the previous request instead of starting a new one. Earlier replies
       // that claimed a write was completed were never backed by a proposal;
       // leaving them verbatim teaches the model to repeat the claim, so
-      // neutralise them before they reach the prompt.
+      // neutralise those. A genuine "I've prepared N proposal(s) … for your
+      // review" reply IS backed by a proposal and must stay verbatim —
+      // rewriting it taught the model to answer the next sale with the
+      // negative "No business record was changed…" sentence instead of
+      // calling record_sale again.
       ...history.map((entry) =>
         entry.role === 'assistant' &&
         (this.claimsWriteCompleted(entry.content) ||
-          this.claimsProposalReady(entry.content))
+          (!hasConversationProposals && this.claimsProposalReady(entry.content)))
           ? {
               ...entry,
               content:

@@ -863,3 +863,8 @@ Update this file after every meaningful implementation change.
   same session.
 - All environment variables must be documented in `.env.example` as they are
   introduced. Never commit actual secrets.
+
+- **2026-12-30 — Assistant memory: repeat "Ibuprofen sold" answered with the neutralised sentence.**
+  - Root cause: `AssistantAgentService.run()` rewrote every assistant history message that matched `claimsProposalReady` (e.g. the legitimate "I've prepared 1 proposal for your review. Nothing is applied until you approve.") to "No business record was changed: a write only becomes a proposal and needs the user's approval." — the model then echoed that line on the next turn instead of calling record_sale again.
+  - Fix: `ProposalService.existsForConversation(orgId, conversationId)`; `run()` now keeps proposal-ready history verbatim when the conversation actually has a proposal row, and only neutralises proposal claims when no proposal exists (fake claims). Genuine `claimsWriteCompleted` claims are still neutralised. `AssistantMemoryService` itself (10-message thread memory, append user/assistant per turn) was checked and is fine.
+  - Regression test added; `assistant-agent.service.spec` 24/24, full backend unit 1099/1100 (only pre-existing gateway failure); format/lint pass.

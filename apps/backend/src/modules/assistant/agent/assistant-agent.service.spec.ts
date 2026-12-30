@@ -653,6 +653,50 @@ describe('AssistantAgentService', () => {
     ).toBe(true);
   });
 
+  it('keeps a legitimate proposal-ready review prompt in history instead of neutralising it', async () => {
+    const { service, provider, proposals } = build({
+      tools: [writeTool('record_sale', jest.fn())],
+      completions: [{ content: 'How many did you sell?', toolCalls: [] }],
+    });
+    (
+      proposals as unknown as { existsForConversation: jest.Mock }
+    ).existsForConversation = jest.fn(async () => true);
+
+    await service.run(
+      'org_1',
+      'user_1',
+      false,
+      'Ibuprofen sold',
+      [
+        { role: 'user', content: 'Ibuprofen sold' },
+        {
+          role: 'assistant',
+          content:
+            "I've prepared 1 proposal for your review. Nothing is applied until you approve.",
+          toolCalls: [],
+        },
+      ],
+      'conv_1',
+    );
+
+    const messages = (
+      provider.complete.mock.calls[0] as unknown as Array<
+        Array<{ role: string; content: string | null }>
+      >
+    )[0];
+    const assistantHistory = messages.filter((m) => m.role === 'assistant');
+    expect(assistantHistory[0].content).toContain(
+      "I've prepared 1 proposal for your review",
+    );
+    expect(
+      assistantHistory.some(
+        (m) =>
+          typeof m.content === 'string' &&
+          m.content.includes('No business record was changed'),
+      ),
+    ).toBe(false);
+  });
+
   it('retries when the model claims a sale proposal was created without calling record_sale', async () => {
     const buildProposal = jest.fn(() => ({
       args: { itemName: 'Panadol', quantity: 100 },
