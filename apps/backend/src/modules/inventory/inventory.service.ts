@@ -304,7 +304,7 @@ export class InventoryService {
     } else {
       variantsData = [
         {
-          name: 'Default',
+          name: dto.name,
           unit: dto.unit || 'units',
           quantity: dto.quantity || 0,
           reorderThreshold: dto.reorderThreshold || 0,

@@ -1,4 +1,5 @@
 'use client'
+import { formatCompactKes } from '@/lib/format-kes'
 
 import useSWR from 'swr'
 import { useAuth, useUser } from '@clerk/nextjs'
@@ -87,7 +88,7 @@ export function RestaurantDashboard() {
     const max = Math.max(...series.map((s) => s.value), 0)
     return series.map((s) => ({
       day: s.label,
-      tag: s.value > 0 ? `KES ${Math.round(s.value / 1000)}k` : '—',
+      tag: formatCompactKes(s.value),
       pct: max > 0 ? Math.round((s.value / max) * 100) : 0,
       isHighlight: max > 0 && s.value === max,
     }))

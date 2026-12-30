@@ -2105,7 +2105,7 @@ export class AssistantToolsService implements AssistantToolProvider {
               description,
               variants: [
                 {
-                  name: 'Default',
+                  name,
                   unit,
                   quantity,
                   reorderThreshold: reorderThreshold ?? 0,

@@ -1,4 +1,5 @@
 'use client'
+import { formatCompactKes } from '@/lib/format-kes'
 
 import React, { useState } from 'react'
 import useSWR from 'swr'
@@ -290,7 +291,7 @@ export function GuestHouseDashboard() {
       const max = Math.max(...data.dailySeries.revenue.map((s) => s.value), 0)
       secondaryBars = data.dailySeries.revenue.map((s) => ({
         day: s.label,
-        tag: s.value > 0 ? `KES ${Math.round(s.value / 1000)}k` : '—',
+        tag: formatCompactKes(s.value),
         pct: max > 0 ? Math.round((s.value / max) * 100) : 0,
         isHighlight: max > 0 && s.value === max,
       }))
