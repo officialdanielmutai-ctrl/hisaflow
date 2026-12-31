@@ -40,6 +40,8 @@ describe('FinanceAskBox', () => {
       'token',
       'org_1',
       undefined,
+      undefined,
+      'finance',
     );
   });
 });

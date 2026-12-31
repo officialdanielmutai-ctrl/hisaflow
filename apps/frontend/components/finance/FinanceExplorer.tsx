@@ -11,8 +11,8 @@ import {
   FINANCE_ATTRIBUTE_META,
   financeAttributeTitle,
 } from '@/lib/finance-search';
-
-const EXAMPLE_QUERIES = ['Room', 'Repairs', 'Wastage', 'Salary', 'Unpaid', 'Plan'];
+import { useMyOrganization } from '@/hooks/useMyOrganization';
+import { financeExamplesFor } from '@/lib/finance-suggestions';
 
 function formatKES(value: number) {
   return `KES ${value.toLocaleString('en-KE', {
@@ -36,6 +36,8 @@ export function FinanceExplorer({
 }) {
   const [query, setQuery] = useState('');
   const [debounced, setDebounced] = useState('');
+  const { membership } = useMyOrganization();
+  const exampleQueries = financeExamplesFor(membership?.organization.businessType);
 
   useEffect(() => {
     const handle = setTimeout(() => setDebounced(query.trim()), 250);
@@ -81,7 +83,7 @@ export function FinanceExplorer({
 
       {!query && (
         <div className="mb-3 flex flex-wrap gap-1.5">
-          {EXAMPLE_QUERIES.map((example) => (
+          {exampleQueries.map((example) => (
             <button
               key={example}
               onClick={() => setQuery(example)}

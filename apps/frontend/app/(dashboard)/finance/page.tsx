@@ -86,11 +86,19 @@ function KpiCard({ label, value, sub, accent }: {
 }
 
 function InsightCard({ insight }: { insight: ForecastInsight }) {
-  const colors = { POSITIVE: 'border-green-400/40 bg-green-50/60', NEGATIVE: 'border-red-400/40 bg-red-50/60', NEUTRAL: 'border-blue-300/40 bg-blue-50/40' };
-  const icons = { POSITIVE: <TrendingUp className="h-4 w-4 text-green-600 shrink-0 mt-0.5" />, NEGATIVE: <TrendingDown className="h-4 w-4 text-red-600 shrink-0 mt-0.5" />, NEUTRAL: <Minus className="h-4 w-4 text-blue-500 shrink-0 mt-0.5" /> };
+  const colors = {
+    POSITIVE: 'border-[var(--color-status-success)]/40 bg-[var(--color-status-success)]/10',
+    NEGATIVE: 'border-[var(--color-status-critical)]/40 bg-[var(--color-status-critical)]/10',
+    NEUTRAL: 'border-[var(--color-status-info)]/40 bg-[var(--color-status-info)]/10',
+  };
+  const icons = {
+    POSITIVE: <TrendingUp className="h-4 w-4 text-[var(--color-status-success)] shrink-0 mt-0.5" />,
+    NEGATIVE: <TrendingDown className="h-4 w-4 text-[var(--color-status-critical)] shrink-0 mt-0.5" />,
+    NEUTRAL: <Minus className="h-4 w-4 text-[var(--color-status-info)] shrink-0 mt-0.5" />,
+  };
   return (
     <div className={`rounded-2xl border p-4 ${colors[insight.sentiment]}`}>
-      <div className="flex items-start gap-2 mb-1">{icons[insight.sentiment]}<p className="font-semibold text-sm">{insight.title}</p></div>
+      <div className="flex items-start gap-2 mb-1">{icons[insight.sentiment]}<p className="font-semibold text-sm text-[var(--color-text-primary)]">{insight.title}</p></div>
       <p className="text-sm text-[var(--color-text-secondary)] leading-relaxed">{insight.body}</p>
     </div>
   );
@@ -648,9 +656,9 @@ function CreditTab({ orgId, getToken }: { orgId: string; getToken: () => Promise
   return (
     <div className="flex flex-col gap-4 pt-2">
       <div className="flex items-stretch gap-3">
-        <div className="flex-1 rounded-2xl border border-blue-400/30 bg-blue-50/60 p-4 text-center">
-          <p className="text-xs text-blue-600 font-semibold mb-1">Total Outstanding Credit</p>
-          <p className="text-2xl font-black text-blue-600">{formatKES(totalOwed)}</p>
+              <div className="flex-1 rounded-2xl border border-[var(--color-status-info)]/30 bg-[var(--color-status-info)]/10 p-4 text-center">
+                <p className="text-xs text-[var(--color-status-info)] font-semibold mb-1">Total Outstanding Credit</p>
+                <p className="text-2xl font-black text-[var(--color-status-info)]">{formatKES(totalOwed)}</p>
         </div>
         <button
           onClick={() => setShowAddCredit(true)}
@@ -698,9 +706,9 @@ function CreditTab({ orgId, getToken }: { orgId: string; getToken: () => Promise
               <div className="text-right shrink-0">
                 <div className="flex items-center justify-end gap-2 mb-1">
                   <span className={`text-[10px] px-2 py-0.5 rounded-full font-semibold ${
-                    credit.status === 'PAID' ? 'bg-emerald-100 text-emerald-600' :
-                    credit.status === 'PARTIAL' ? 'bg-amber-100 text-amber-600' :
-                    'bg-red-100 text-red-600'
+                    credit.status === 'PAID' ? 'bg-[var(--color-status-success)]/15 text-[var(--color-status-success)]' :
+                    credit.status === 'PARTIAL' ? 'bg-[var(--color-status-warning)]/15 text-[var(--color-status-warning)]' :
+                    'bg-[var(--color-status-critical)]/15 text-[var(--color-status-critical)]'
                   }`}>
                     {credit.status}
                   </span>
@@ -735,7 +743,7 @@ function CreditTab({ orgId, getToken }: { orgId: string; getToken: () => Promise
                   placeholder="0.00"
                   value={paymentAmount}
                   onChange={(e) => setPaymentAmount(e.target.value)}
-                  className="w-full rounded-xl border border-[var(--color-border)] p-3 text-sm focus:outline-none focus:ring-2 focus:ring-[var(--color-accent)]"
+                className="w-full rounded-xl border border-[var(--color-border)] bg-[var(--color-bg-base)] p-3 text-sm text-[var(--color-text-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--color-accent)]"
                 />
               </div>
               <div>
@@ -745,7 +753,7 @@ function CreditTab({ orgId, getToken }: { orgId: string; getToken: () => Promise
                   placeholder="e.g. Paid via M-PESA"
                   value={paymentNotes}
                   onChange={(e) => setPaymentNotes(e.target.value)}
-                  className="w-full rounded-xl border border-[var(--color-border)] p-3 text-sm focus:outline-none focus:ring-2 focus:ring-[var(--color-accent)]"
+                  className="w-full rounded-xl border border-[var(--color-border)] bg-[var(--color-bg-base)] p-3 text-sm text-[var(--color-text-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--color-accent)]"
                 />
               </div>
             </div>
@@ -753,7 +761,7 @@ function CreditTab({ orgId, getToken }: { orgId: string; getToken: () => Promise
             <div className="mt-6 flex items-center gap-3">
               <button
                 onClick={() => setSelectedCredit(null)}
-                className="flex-1 rounded-xl bg-gray-100 py-3 text-sm font-semibold text-gray-700"
+                className="flex-1 rounded-xl border border-[var(--color-border)] bg-[var(--color-bg-base)] py-3 text-sm font-semibold text-[var(--color-text-primary)]"
               >
                 Cancel
               </button>

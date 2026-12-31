@@ -55,12 +55,36 @@ export class AssistantAgentService {
     history: AgentMessage[] = [],
     conversationId?: string,
     inputMode: 'text' | 'voice' = 'text',
+    scope?: 'finance',
   ): Promise<AgentResult> {
     const ctx = {
       ...(await this.context.build(organizationId, userId, isImpersonated)),
       conversationId,
     };
-    const available = await this.policy.filterTools(this.registry.listFor(ctx), ctx);
+    let available = await this.policy.filterTools(this.registry.listFor(ctx), ctx);
+    if (scope === 'finance') {
+      // Finance quick-ask: fewer tool schemas + fewer options to wander through
+      // means fewer/smaller model round-trips than the full assistant.
+      const financeReadTools = new Set([
+        'get_financial_breakdown',
+        'get_expense_report',
+        'get_sales_report',
+        'get_purchase_report',
+        'get_credit_summary',
+        'get_tax_summary',
+        'get_top_sellers',
+        'get_recent_transactions',
+        'get_low_stock',
+        'get_active_alerts',
+        'list_debtors',
+        'list_fee_defaulters',
+        'list_overdue_subscribers',
+        'get_fee_summary',
+        'get_fleet_revenue',
+        'search_business_finances',
+      ]);
+      available = available.filter((entry) => financeReadTools.has(entry.name));
+    }
     const schemas = this.registry.toSchemas(available);
     // A real proposal row in this conversation means an earlier
     // "I've prepared N proposal(s) … for your review" reply was legitimate;
@@ -70,8 +94,13 @@ export class AssistantAgentService {
       ? await this.proposals.existsForConversation(organizationId, conversationId)
       : false;
 
+    const systemContent =
+      this.systemPrompt(ctx, inputMode) +
+      (scope === 'finance'
+        ? '\nFinance quick view: answer this finance question concisely from the finance read tools only — key figures, at most two short sentences, no proposals.'
+        : '');
     const messages: AgentMessage[] = [
-      { role: 'system', content: this.systemPrompt(ctx, inputMode) },
+      { role: 'system', content: systemContent },
       // Recent turns from the thread's memory, so "no, make it 30" can update
       // the previous request instead of starting a new one. Earlier replies
       // that claimed a write was completed were never backed by a proposal;

@@ -104,6 +104,36 @@ function build(options: {
 }
 
 describe('AssistantAgentService', () => {
+  it('finance scope offers only finance read tools and adds the concise hint', async () => {
+    const { service, provider } = build({
+      tools: [
+        readTool('get_sales_report', jest.fn(async () => ({ total: 100 }))),
+        readTool('list_rooms', jest.fn(async () => [])),
+        writeTool('record_sale', jest.fn()),
+      ],
+      completions: [{ content: 'Sales were KES 100.', toolCalls: [] }],
+    });
+
+    await service.run(
+      'org_1',
+      'user_1',
+      false,
+      'How are sales?',
+      [],
+      undefined,
+      'text',
+      'finance',
+    );
+
+    const [messages, schemas] = (provider.complete as jest.Mock).mock.calls[0];
+    expect((schemas as Array<{ name: string }>).map((schema) => schema.name)).toEqual([
+      'get_sales_report',
+    ]);
+    expect(
+      (messages as Array<{ role: string; content: string | null }>)[0].content,
+    ).toContain('Finance quick view');
+  });
+
   it('auto-runs read tools and returns the model reply', async () => {
     const execute = jest.fn(async () => [{ id: 'i1' }]);
     const { service, proposals } = build({

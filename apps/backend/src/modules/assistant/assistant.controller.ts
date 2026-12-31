@@ -103,6 +103,7 @@ export class AssistantController {
       dto.message,
       dto.conversationId,
       dto.inputMode ?? 'text',
+      dto.scope,
     );
   }
 

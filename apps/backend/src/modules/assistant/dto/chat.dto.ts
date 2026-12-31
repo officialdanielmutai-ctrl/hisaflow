@@ -15,4 +15,9 @@ export class ChatDto {
   @IsOptional()
   @IsIn(['text', 'voice'])
   inputMode?: 'text' | 'voice';
+
+  /** 'finance' = the finance quick-ask mode: finance read tools only. */
+  @IsOptional()
+  @IsIn(['finance'])
+  scope?: 'finance';
 }

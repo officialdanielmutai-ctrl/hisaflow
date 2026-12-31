@@ -5,13 +5,8 @@ import { Loader2, Send, Sparkles } from 'lucide-react';
 import Link from 'next/link';
 import { sendAssistantMessage } from '@/services/assistant.service';
 import { AssistantMessageText } from '@/components/assistant/AssistantMessageText';
-
-const SUGGESTIONS = [
-  'Where is my money leaking?',
-  'Which room earns the most?',
-  'What are my biggest expenses?',
-  'How is my profit this month?',
-];
+import { useMyOrganization } from '@/hooks/useMyOrganization';
+import { financeQuestionsFor } from '@/lib/finance-suggestions';
 
 interface AskMessage {
   role: 'user' | 'assistant';
@@ -35,6 +30,8 @@ export function FinanceAskBox({
   const [loading, setLoading] = useState(false);
   const [conversationId, setConversationId] = useState<string | undefined>();
   const [hasProposals, setHasProposals] = useState(false);
+  const { membership } = useMyOrganization();
+  const suggestions = financeQuestionsFor(membership?.organization.businessType);
 
   const ask = async (text: string) => {
     const question = text.trim();
@@ -46,7 +43,14 @@ export function FinanceAskBox({
     try {
       const token = await getToken();
       if (!token) throw new Error('Not authenticated');
-      const result = await sendAssistantMessage(question, token, orgId, conversationId);
+      const result = await sendAssistantMessage(
+        question,
+        token,
+        orgId,
+        conversationId,
+        undefined,
+        'finance',
+      );
       setConversationId(result.conversationId);
       if (result.proposals.length > 0) setHasProposals(true);
       setMessages((current) => [
@@ -87,7 +91,7 @@ export function FinanceAskBox({
 
       {messages.length === 0 && (
         <div className="mb-3 flex flex-wrap gap-1.5">
-          {SUGGESTIONS.map((suggestion) => (
+          {suggestions.map((suggestion) => (
             <button
               key={suggestion}
               onClick={() => ask(suggestion)}
