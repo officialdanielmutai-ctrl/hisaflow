@@ -8,6 +8,52 @@ export interface OcrParseResult {
   actions: ParsedAction[];
 }
 
+export type LabelScanConfidence = 'clear' | 'doubtful' | 'missing';
+export type LabelScanSource = 'label' | 'barcode' | 'catalogue' | 'suggested';
+
+export interface LabelScanField {
+  value: string | null;
+  confidence: LabelScanConfidence;
+  source: LabelScanSource;
+}
+
+export type LabelScanFieldKey =
+  | 'brand'
+  | 'genericName'
+  | 'strength'
+  | 'form'
+  | 'packCount'
+  | 'packType'
+  | 'manufacturer'
+  | 'batch'
+  | 'manufactureDate'
+  | 'expiryDate'
+  | 'registrationNumber';
+
+export interface LabelScanCandidate {
+  referenceId: string;
+  code: string;
+  name: string;
+  score: number;
+  reasons: string[];
+  strength: string | null;
+  form: string | null;
+  packCount: number | null;
+}
+
+export interface LabelScanWarning {
+  code: 'strengthMismatch' | 'barcodeLabelConflict' | 'productWithdrawn' | 'lowImageQuality';
+  message: string;
+}
+
+export interface LabelScanResponse {
+  fields: Record<LabelScanFieldKey, LabelScanField>;
+  barcode: { code: string; checksumValid: boolean } | null;
+  candidates: LabelScanCandidate[];
+  warnings: LabelScanWarning[];
+  timings: { visionMs: number; parseMs: number; matchMs: number; totalMs: number };
+}
+
 /**
  * One round trip for a captured image: the backend OCRs it and feeds the text
  * straight into AI ingestion (see `POST /ocr/receipt/parse`). Keeping both
